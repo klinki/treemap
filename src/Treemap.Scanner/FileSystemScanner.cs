@@ -179,6 +179,7 @@ public sealed class FileSystemScanner
         // reported root, the free-space check or the tree the caller gets back.
         string fullRootPath = ScanPath.Normalize(rootPath);
         ScanCollector collector = new(options, progress, fullRootPath.Length);
+        collector.BindIdentity(_ids);
         ScanRequest request = new(fullRootPath, options, cancellationToken);
 
         IScanBackend portable = _portableOverride ?? new PortableScanBackend();
@@ -325,7 +326,34 @@ public sealed class FileSystemScanner
             previews?.Stop();
             previews?.ThrowIfFaulted();
 
-            TreemapNode root = ScanTreeBuilder.Build(fullRootPath, collector.Entries, _ids, cancellationToken);
+            TreemapNode root;
+            ScanStoreView? view = null;
+            ScanStoreSnapshotIndex? lazyIndex = null;
+            IReadOnlyDictionary<int, TreemapNode>? spaceOverlay = null;
+            ScanStoreLease? viewLease = null;
+            if (collector.IsSpilled)
+            {
+                // A spilled scan builds no eager tree: the root is lazy over a fenced
+                // view, and the snapshot resolves ids through the store. O(1) here no
+                // matter how many entries the scan found.
+                view = collector.CaptureDiskView(fullRootPath);
+                viewLease = view.Handle.Retain();
+                try
+                {
+                    root = ScanDiskTree.BuildRoot(view, cancellationToken);
+                }
+                catch
+                {
+                    viewLease.Dispose();
+                    viewLease = null;
+                    throw;
+                }
+            }
+            else
+            {
+                root = ScanTreeBuilder.Build(fullRootPath, collector.Entries, _ids, cancellationToken);
+            }
+
             cancellationToken.ThrowIfCancellationRequested();
 
             // Volume space belongs to a volume, so it is only attached when the scan
@@ -346,19 +374,43 @@ public sealed class FileSystemScanner
                         "Volume space is unavailable, so free and unaccounted space are not shown.",
                         ScanDiagnosticSeverity.Warning);
                 }
-                else
+                else if (view is null)
                 {
                     root = AddVolumeSpace(
                         root, space, collector.RepresentedBytes, options, _ids,
                         out freeSpace, out unknownSpace);
                 }
+                else
+                {
+                    // The lazy root stays lazy: the space blocks join the child factory,
+                    // and the overlay lets the store index resolve their ids.
+                    (root, spaceOverlay) = AddVolumeSpaceLazy(
+                        root, space, view.RepresentedBytes, options, _ids,
+                        out freeSpace, out unknownSpace);
+                    lazyIndex = new ScanStoreSnapshotIndex(view, spaceOverlay, ScanIdMap.RootId, root);
+                }
+            }
+
+            if (view is not null && lazyIndex is null)
+            {
+                lazyIndex = new ScanStoreSnapshotIndex(view, null, ScanIdMap.RootId, root);
             }
 
             if (publisher is not null)
             {
                 collector.Report(ScanPhase.Publishing, null, force: true);
                 cancellationToken.ThrowIfCancellationRequested();
-                snapshot = publisher.Publish(root, fullRootPath);
+                if (view is null)
+                {
+                    snapshot = publisher.Publish(root, fullRootPath);
+                }
+                else
+                {
+                    using TreemapSnapshot transient = new(
+                        root, 0, DateTimeOffset.UtcNow, fullRootPath, lazyIndex, viewLease);
+                    viewLease = null;
+                    snapshot = publisher.PublishSnapshot(transient);
+                }
             }
 
             collector.Report(ScanPhase.Finished, null, force: true);
@@ -368,11 +420,16 @@ public sealed class FileSystemScanner
             // overwrite the mapping the last good tree established.
             _ids.Commit();
 
+            // The result keeps the store alive independently of any published snapshot,
+            // so a publisher-less scan still returns a readable tree.
+            ISnapshotLease? resultLease = view is not null ? view.Handle.Retain() : null;
+
             return new ScanResult
             {
                 RootPath = fullRootPath,
                 Root = root,
                 Snapshot = snapshot,
+                StoreLease = resultLease,
                 Backend = backend,
                 FallbackFrom = abandoned,
                 FallbackReason = fallbackReason,
@@ -410,6 +467,26 @@ public sealed class FileSystemScanner
 
             throw;
         }
+        finally
+        {
+            // The collector's own store reference ends with the scan. Published
+            // snapshots hold their own leases, so their temp files outlive this.
+            try
+            {
+                viewLease?.Dispose();
+            }
+            catch
+            {
+            }
+
+            try
+            {
+                collector.ReleaseStore();
+            }
+            catch
+            {
+            }
+        }
     }
 
     /// <summary>
@@ -443,25 +520,7 @@ public sealed class FileSystemScanner
         out long freeSpace,
         out long unknownSpace)
     {
-        freeSpace = 0;
-        unknownSpace = 0;
-
-        // The provider is injectable and the platform can report nonsense, so the
-        // basis is clamped here: free stays inside [0, total], and a non-positive
-        // total yields no blocks at all.
-        long total = space.TotalSize > 0 ? space.TotalSize : 0;
-        long free = Math.Clamp(space.FreeSpaceBytes, 0, total);
-
-        if (options.IncludeFreeSpace && free > 0)
-        {
-            freeSpace = free;
-        }
-
-        if (options.IncludeUnknownSpace)
-        {
-            unknownSpace = VolumeSpace.UnknownResidual(total, free, representedBytes);
-        }
-
+        ComputeSpace(space, representedBytes, options, out freeSpace, out unknownSpace);
         if (freeSpace <= 0 && unknownSpace <= 0)
         {
             return root;
@@ -504,6 +563,89 @@ public sealed class FileSystemScanner
             root.LastWriteTime,
             root.ColorGroup,
             children);
+    }
+
+    /// <summary>
+    /// Lazy counterpart of <see cref="AddVolumeSpace"/>: the space blocks join the root
+    /// without invoking its child factory, and the overlay maps their ids for the store
+    /// index. Returns the root untouched (with a null overlay) when there is nothing to
+    /// show, exactly like the eager path.
+    /// </summary>
+    private static (TreemapNode Root, IReadOnlyDictionary<int, TreemapNode>? Overlay) AddVolumeSpaceLazy(
+        TreemapNode root,
+        VolumeSpaceInfo space,
+        long representedBytes,
+        ScanOptions options,
+        ScanIdMap ids,
+        out long freeSpace,
+        out long unknownSpace)
+    {
+        ComputeSpace(space, representedBytes, options, out freeSpace, out unknownSpace);
+        if (freeSpace <= 0 && unknownSpace <= 0)
+        {
+            return (root, null);
+        }
+
+        List<TreemapNode> extra = new(2);
+        Dictionary<int, TreemapNode> overlay = new(2);
+        if (freeSpace > 0)
+        {
+            TreemapNode free = TreemapNode.Create(
+                ids.ReserveFreeSpaceScoped(),
+                "Free space",
+                NodeKind.FreeSpace,
+                freeSpace,
+                freeSpace);
+            extra.Add(free);
+            overlay[free.Id] = free;
+        }
+
+        if (unknownSpace > 0)
+        {
+            TreemapNode unknown = TreemapNode.Create(
+                ids.ReserveUnknownSpaceScoped(),
+                "Unaccounted space",
+                NodeKind.UnknownSpace,
+                unknownSpace,
+                unknownSpace);
+            extra.Add(unknown);
+            overlay[unknown.Id] = unknown;
+        }
+
+        TreemapNode withSpace = root.WithAppendedChildren(
+            extra,
+            root.LogicalSize,
+            SaturatingAdd(SaturatingAdd(root.PhysicalSize, freeSpace), unknownSpace));
+        return (withSpace, overlay);
+    }
+
+    /// <summary>
+    /// The clamped free-space and unaccounted-space basis both space paths share. Free
+    /// stays inside [0, total] and a non-positive total yields no blocks at all,
+    /// because the provider is injectable and the platform can report nonsense.
+    /// </summary>
+    private static void ComputeSpace(
+        VolumeSpaceInfo space,
+        long representedBytes,
+        ScanOptions options,
+        out long freeSpace,
+        out long unknownSpace)
+    {
+        freeSpace = 0;
+        unknownSpace = 0;
+
+        long total = space.TotalSize > 0 ? space.TotalSize : 0;
+        long free = Math.Clamp(space.FreeSpaceBytes, 0, total);
+
+        if (options.IncludeFreeSpace && free > 0)
+        {
+            freeSpace = free;
+        }
+
+        if (options.IncludeUnknownSpace)
+        {
+            unknownSpace = VolumeSpace.UnknownResidual(total, free, representedBytes);
+        }
     }
 
     /// <summary>Sums without wrapping: a total that has silently gone negative is worse than one that saturates.</summary>
@@ -783,7 +925,10 @@ public sealed class FileSystemScanner
                 {
                     try
                     {
-                        _publisher.Publish(_prior.Root, _prior.RootPath);
+                        // Re-version the prior snapshot instead of re-indexing its root:
+                        // the prior map may itself be a lazy full-volume tree, and an
+                        // eager publish here would materialise the whole store.
+                        _publisher.PublishSnapshot(_prior);
                     }
                     catch (OperationCanceledException)
                     {
@@ -829,7 +974,8 @@ public sealed class FileSystemScanner
 
                 try
                 {
-                    _publisher.Publish(_prior.Root, _prior.RootPath);
+                    // See AbandonAndRestore: re-version, never re-index.
+                    _publisher.PublishSnapshot(_prior);
                 }
                 catch
                 {
@@ -863,6 +1009,12 @@ public sealed class FileSystemScanner
                 int count = _collector.EntryCount;
                 if (count == 0 || count == _builtEntries)
                 {
+                    return;
+                }
+
+                if (_collector.IsSpilled)
+                {
+                    PublishDiskPreview();
                     return;
                 }
 
@@ -938,6 +1090,75 @@ public sealed class FileSystemScanner
             {
                 Monitor.Exit(_gate);
                 Reschedule();
+            }
+        }
+
+        /// <summary>
+        /// Publishes a lazy preview over a fenced store view. Building the root is O(1)
+        /// and publishing never walks the store; the snapshot resolves nodes on demand
+        /// through its index. Runs under the preview gate like the eager path.
+        /// </summary>
+        private void PublishDiskPreview()
+        {
+            ScanStoreView view = _collector.CaptureDiskView(_fullRootPath);
+
+            // Empty trees carry no information, and an unchanged entry set means
+            // the same tree as last time: publish neither, and never repeatedly.
+            if (view.EntryTotal == 0 || view.EntryTotal == _builtEntries)
+            {
+                return;
+            }
+
+            ScanStoreLease? owned = view.Handle.Retain();
+            try
+            {
+                TreemapNode root = ScanDiskTree.BuildRoot(view, _cancellationToken);
+                IReadOnlyDictionary<int, TreemapNode>? overlay = null;
+
+                // Volume metadata is read only for volume roots, and only when the
+                // entry set actually changed: a folder scan never touches the provider.
+                if (_isVolumeRoot)
+                {
+                    VolumeSpaceInfo? space = _volumeSpace();
+                    if (space is not null)
+                    {
+                        (root, overlay) = AddVolumeSpaceLazy(
+                            root, space, view.RepresentedBytes, _options, _ids,
+                            out _, out _);
+                    }
+                }
+
+                if (_stopped)
+                {
+                    return;
+                }
+
+                _cancellationToken.ThrowIfCancellationRequested();
+
+                long before = _publisher.Current.Version;
+                using TreemapSnapshot transient = new(
+                    root, 0, DateTimeOffset.UtcNow, _fullRootPath,
+                    new ScanStoreSnapshotIndex(view, overlay, ScanIdMap.RootId, root), owned);
+                owned = null;
+                try
+                {
+                    _publisher.PublishSnapshot(transient);
+                }
+                finally
+                {
+                    // The snapshot is visible before subscribers run, so a throwing
+                    // subscriber still left this map on screen: count it as published
+                    // so cancellation and failure restore the prior map.
+                    if (_publisher.Current.Version != before)
+                    {
+                        _builtEntries = view.EntryTotal;
+                        Interlocked.Increment(ref _published);
+                    }
+                }
+            }
+            finally
+            {
+                owned?.Dispose();
             }
         }
 

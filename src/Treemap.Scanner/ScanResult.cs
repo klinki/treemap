@@ -42,6 +42,15 @@ public sealed record ScanResult
     /// </summary>
     public TreemapSnapshot? Snapshot { get; init; }
 
+    /// <summary>
+    /// Lifetime reference on the disk-backed scan storage behind <see cref="Root"/> and
+    /// <see cref="Snapshot"/>. Null for in-memory scans, which hold nothing. Dispose it
+    /// once the result's tree is no longer needed; published snapshots hold their own
+    /// references, so disposing the result never invalidates a displayed map early,
+    /// while an undisposed result releases through finalization instead.
+    /// </summary>
+    public ISnapshotLease? StoreLease { get; init; }
+
     /// <summary>The backend whose data ended up in <see cref="Root"/>.</summary>
     public required ScanBackend Backend { get; init; }
 

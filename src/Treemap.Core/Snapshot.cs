@@ -1,6 +1,43 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 
 namespace Treemap;
+
+/// <summary>
+/// Lookup surface of a <see cref="TreemapSnapshot"/>: node and parent resolution without
+/// walking the tree. Eager snapshots index every node up front; disk-backed snapshots
+/// resolve through the scan store on demand, so publishing never materialises the whole
+/// store into dictionaries.
+/// </summary>
+public interface ISnapshotIndex
+{
+    /// <summary>Total nodes in the snapshot, including the root.</summary>
+    int NodeCount { get; }
+
+    /// <summary>Resolves one node by id.</summary>
+    bool TryGetNode(int id, [NotNullWhen(true)] out TreemapNode node);
+
+    /// <summary>
+    /// The true parent of a node in the whole snapshot. Returns false for the root and
+    /// for unknown ids.
+    /// </summary>
+    bool TryGetParent(int id, out int parentId);
+}
+
+/// <summary>
+/// Lifetime anchor for the storage behind a snapshot. Eager snapshots carry none;
+/// disk-backed snapshots hold one reference each, released by <see cref="TreemapSnapshot.Dispose"/>
+/// or by its finalizer, so an abandoned preview cannot keep temp files alive forever
+/// while a displayed one keeps them alive as long as it is reachable.
+/// </summary>
+public interface ISnapshotLease : IDisposable
+{
+    /// <summary>
+    /// Takes an additional reference sharing the same lifetime. The storage is
+    /// released once every reference has been disposed or finalized.
+    /// </summary>
+    ISnapshotLease Retain();
+}
 
 /// <summary>
 /// An immutable, atomically-published view of the model at a point in time.
@@ -20,12 +57,30 @@ namespace Treemap;
 /// reader/writer lock cannot provide, and the reason this design exists.
 /// </para>
 /// </remarks>
-public sealed class TreemapSnapshot
+public sealed class TreemapSnapshot : IDisposable
 {
-    private readonly Dictionary<int, TreemapNode> _nodesById;
-    private readonly Dictionary<int, int> _parentById;
+    private readonly ISnapshotIndex _index;
+    private ISnapshotLease? _lease;
+    private bool _disposed;
 
     public TreemapSnapshot(TreemapNode root, long version, DateTimeOffset timestamp, string? rootPath = null)
+        : this(root, version, timestamp, rootPath, index: null, lease: null)
+    {
+    }
+
+    /// <summary>
+    /// Builds a snapshot over an explicit index instead of indexing <paramref name="root"/>
+    /// recursively. A disk-backed scanner passes its store index here, so publishing a
+    /// full-volume preview costs no tree walk and retains no per-node dictionaries.
+    /// The snapshot takes ownership of <paramref name="lease"/> when non-null.
+    /// </summary>
+    public TreemapSnapshot(
+        TreemapNode root,
+        long version,
+        DateTimeOffset timestamp,
+        string? rootPath,
+        ISnapshotIndex? index,
+        ISnapshotLease? lease = null)
     {
         ArgumentNullException.ThrowIfNull(root);
 
@@ -33,14 +88,8 @@ public sealed class TreemapSnapshot
         Version = version;
         Timestamp = timestamp;
         RootPath = rootPath;
-
-        // Pre-size both maps from a counting pass to avoid resize array overlap.
-        int count = CountNodes(root);
-        Dictionary<int, TreemapNode> map = new(count);
-        Dictionary<int, int> parents = new(count);
-        Index(map, parents, root, parentId: -1);
-        _nodesById = map;
-        _parentById = parents;
+        _index = index ?? EagerIndex.Build(root);
+        _lease = lease;
     }
 
     public TreemapNode Root { get; }
@@ -57,15 +106,18 @@ public sealed class TreemapSnapshot
     /// </summary>
     public string? RootPath { get; }
 
-    public int NodeCount => _nodesById.Count;
+    /// <summary>The index behind <see cref="TryGetNode"/> and <see cref="TryGetParent"/>.</summary>
+    public ISnapshotIndex NodeIndex => _index;
 
-    public bool TryGetNode(int id, out TreemapNode node) => _nodesById.TryGetValue(id, out node!);
+    public int NodeCount => _index.NodeCount;
+
+    public bool TryGetNode(int id, [NotNullWhen(true)] out TreemapNode node) => _index.TryGetNode(id, out node);
 
     /// <summary>
     /// The true parent of a node in the whole snapshot, indexed once per publish.
     /// Returns false for the root and for unknown ids.
     /// </summary>
-    public bool TryGetParent(int id, out int parentId) => _parentById.TryGetValue(id, out parentId);
+    public bool TryGetParent(int id, out int parentId) => _index.TryGetParent(id, out parentId);
 
     /// <summary>
     /// Display path of a node, built from the snapshot alone with no filesystem I/O.
@@ -75,15 +127,15 @@ public sealed class TreemapSnapshot
     /// </summary>
     public string GetPath(int id)
     {
-        if (!_nodesById.TryGetValue(id, out TreemapNode? node))
+        if (!_index.TryGetNode(id, out TreemapNode node))
         {
             return id.ToString(CultureInfo.InvariantCulture);
         }
 
         List<string> segments = [node.Name];
         int current = id;
-        while (_parentById.TryGetValue(current, out int parent)
-            && _nodesById.TryGetValue(parent, out TreemapNode? parentNode))
+        while (_index.TryGetParent(current, out int parent)
+            && _index.TryGetNode(parent, out TreemapNode parentNode))
         {
             segments.Add(parentNode.Name);
             current = parent;
@@ -112,37 +164,116 @@ public sealed class TreemapSnapshot
     public static TreemapSnapshot Create(TreemapNode root, long version, string? rootPath = null)
         => new(root, version, DateTimeOffset.UtcNow, rootPath);
 
-    /// <summary>
-    /// Counts nodes so the lookup dictionaries can be pre-sized.
-    /// Duplicate ids count once per visit: slight over-sizing is harmless.
-    /// </summary>
-    private static int CountNodes(TreemapNode node)
-    {
-        int count = 1;
-        checked
-        {
-            IReadOnlyList<TreemapNode> children = node.Children;
-            for (int i = 0; i < children.Count; i++)
-            {
-                count += CountNodes(children[i]);
-            }
-        }
+    /// <summary>Builds a lazy snapshot with a fresh version number over an explicit index.</summary>
+    public static TreemapSnapshot Create(
+        TreemapNode root, long version, string? rootPath, ISnapshotIndex index, ISnapshotLease? lease = null)
+        => new(root, version, DateTimeOffset.UtcNow, rootPath, index, lease);
 
-        return count;
+    /// <summary>
+    /// Returns a copy carrying <paramref name="version"/> and <paramref name="timestamp"/>
+    /// over the same root, index and storage. The publisher uses it to stamp a
+    /// scanner-built snapshot without re-indexing; the lease is retained, so the copy
+    /// and this instance share the lifetime.
+    /// </summary>
+    public TreemapSnapshot WithVersion(long version, DateTimeOffset timestamp)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return new TreemapSnapshot(Root, version, timestamp, RootPath, _index, _lease?.Retain());
     }
 
-    private static void Index(
-        Dictionary<int, TreemapNode> map, Dictionary<int, int> parents, TreemapNode node, int parentId)
+    /// <summary>
+    /// Releases this snapshot's reference on the scan storage behind it. Eager
+    /// snapshots hold nothing. After disposal, lookups still work while another live
+    /// snapshot retains the storage, but the caller must not rely on that.
+    /// </summary>
+    public void Dispose()
     {
-        map[node.Id] = node;
-        if (parentId >= 0)
+        if (_disposed)
         {
-            parents[node.Id] = parentId;
+            return;
         }
 
-        foreach (TreemapNode child in node.Children)
+        _disposed = true;
+        ISnapshotLease? lease = Interlocked.Exchange(ref _lease, null);
+        lease?.Dispose();
+        GC.SuppressFinalize(this);
+    }
+
+    ~TreemapSnapshot()
+    {
+        ISnapshotLease? lease = Interlocked.Exchange(ref _lease, null);
+        try
         {
-            Index(map, parents, child, node.Id);
+            lease?.Dispose();
+        }
+        catch
+        {
+        }
+    }
+
+    /// <summary>
+    /// The recursive index behind the legacy constructor. Unchanged behaviour, moved
+    /// out of the snapshot so index-backed snapshots can skip it entirely.
+    /// </summary>
+    private sealed class EagerIndex : ISnapshotIndex
+    {
+        private readonly Dictionary<int, TreemapNode> _nodesById;
+        private readonly Dictionary<int, int> _parentById;
+
+        private EagerIndex(Dictionary<int, TreemapNode> nodesById, Dictionary<int, int> parentById)
+        {
+            _nodesById = nodesById;
+            _parentById = parentById;
+        }
+
+        public static EagerIndex Build(TreemapNode root)
+        {
+            // Pre-size both maps from a counting pass to avoid resize array overlap.
+            int count = CountNodes(root);
+            Dictionary<int, TreemapNode> map = new(count);
+            Dictionary<int, int> parents = new(count);
+            Index(map, parents, root, parentId: -1);
+            return new EagerIndex(map, parents);
+        }
+
+        public int NodeCount => _nodesById.Count;
+
+        public bool TryGetNode(int id, [NotNullWhen(true)] out TreemapNode node) => _nodesById.TryGetValue(id, out node!);
+
+        public bool TryGetParent(int id, out int parentId) => _parentById.TryGetValue(id, out parentId);
+
+        /// <summary>
+        /// Counts nodes so the lookup dictionaries can be pre-sized.
+        /// Duplicate ids count once per visit: slight over-sizing is harmless.
+        /// </summary>
+        private static int CountNodes(TreemapNode node)
+        {
+            int count = 1;
+            checked
+            {
+                IReadOnlyList<TreemapNode> children = node.Children;
+                for (int i = 0; i < children.Count; i++)
+                {
+                    count += CountNodes(children[i]);
+                }
+            }
+
+            return count;
+        }
+
+        private static void Index(
+            Dictionary<int, TreemapNode> map, Dictionary<int, int> parents, TreemapNode node, int parentId)
+        {
+            map[node.Id] = node;
+            if (parentId >= 0)
+            {
+                parents[node.Id] = parentId;
+            }
+
+            foreach (TreemapNode child in node.Children)
+            {
+                Index(map, parents, child, node.Id);
+            }
         }
     }
 }
@@ -218,5 +349,28 @@ public sealed class SnapshotPublisher
         // call, and readers keep running while it does.
         Published?.Invoke();
         return snapshot;
+    }
+
+    /// <summary>
+    /// Publishes a scanner-built snapshot, stamping it with the next version instead of
+    /// re-indexing it. A disk-backed scan passes its lazy snapshot here, so neither the
+    /// preview interval nor the final publish walks the store. The published copy shares
+    /// the snapshot's storage lease; the passed instance should be disposed by the
+    /// caller once published.
+    /// </summary>
+    public TreemapSnapshot PublishSnapshot(TreemapSnapshot snapshot)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+
+        TreemapSnapshot stamped;
+
+        lock (_publishLock)
+        {
+            stamped = snapshot.WithVersion(++_version, DateTimeOffset.UtcNow);
+            Volatile.Write(ref _current, stamped);
+        }
+
+        Published?.Invoke();
+        return stamped;
     }
 }

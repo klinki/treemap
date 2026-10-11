@@ -1,9 +1,13 @@
 namespace Treemap.Scanning;
 
 /// <summary>
-/// Knobs for one scan. Every field has a bounded default: the scanner is pointed at a
+/// Knobs for one scan. Every field has a safe default: the scanner is pointed at a
 /// real filesystem by a long-running desktop process, so an accidental unbounded walk is
-/// a memory incident, not a slow query.
+/// a memory incident, not a slow query. Storage, not truncation, is the default answer
+/// to a large walk: entries spill to a disk-backed store past a fixed count, while
+/// explicit <see cref="ScanOptions.MaxEntries"/> and
+/// <see cref="ScanOptions.MemoryBudgetBytes"/> bounds still stop early with an
+/// incomplete result.
 /// </summary>
 /// <remarks>
 /// Instances are immutable. <see cref="FileSystemScanner.ScanAsync"/> validates the values
@@ -18,7 +22,7 @@ public sealed record ScanOptions
     /// <summary>Deepest level a scan may reach. Bounded because <see cref="TreemapSnapshot"/> indexes its tree recursively.</summary>
     public const int MaxDepthHardLimit = 256;
 
-    /// <summary>Default shared budget for entries and diagnostics. See <see cref="MaxEntries"/>.</summary>
+    /// <summary>Legacy default entry budget, kept for callers that want an explicit bound.</summary>
     public const long DefaultMaxEntries = 500_000;
 
     /// <summary>Default cap on retained <see cref="ScanDiagnostic"/> values.</summary>
@@ -50,11 +54,13 @@ public sealed record ScanOptions
     /// <summary>
     /// Shared budget for everything the scan discovers: files, directories and recorded
     /// diagnostics all draw from it. Must be at least 1. This is an entry budget, not a
-    /// measured heap limit; the default simply keeps a walk bounded by count, and a host
-    /// scanning a large volume should raise it deliberately. Reaching the budget is
-    /// reported through <see cref="ScanResult.IsComplete"/>.
+    /// measured heap limit; the default is unbounded, because scan storage spills to
+    /// disk past a fixed entry count instead of stopping, so a large volume completes
+    /// rather than truncating at an artificial count. A host that wants the old bounded
+    /// behaviour passes <see cref="DefaultMaxEntries"/> explicitly. Reaching an
+    /// explicit budget is reported through <see cref="ScanResult.IsComplete"/>.
     /// </summary>
-    public long MaxEntries { get; init; } = DefaultMaxEntries;
+    public long MaxEntries { get; init; } = long.MaxValue;
 
     /// <summary>
     /// Optional allowance for estimated scan storage and snapshot construction, in bytes.

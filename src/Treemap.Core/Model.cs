@@ -29,6 +29,22 @@ public sealed class TreemapNode
 {
     private static readonly IReadOnlyList<TreemapNode> NoChildren = Array.AsReadOnly(Array.Empty<TreemapNode>());
 
+    /// <summary>
+    /// Direct children for an eagerly built node. Null for a lazily built node, which
+    /// invokes <see cref="_childFactory"/> instead.
+    /// </summary>
+    private readonly IReadOnlyList<TreemapNode>? _children;
+
+    /// <summary>
+    /// Produces this node's direct children on demand. Null for eagerly built nodes.
+    /// Invoked on every <see cref="Children"/> access and never cached here, so a walk
+    /// of a large disk-backed tree cannot pin the whole tree in the managed heap:
+    /// repeat-visit cost is bounded by the store behind the factory, not by retained
+    /// nodes. Factories must be pure and idempotent: concurrent accesses may invoke
+    /// the factory more than once and keep exactly one result each.
+    /// </summary>
+    private readonly Func<IReadOnlyList<TreemapNode>>? _childFactory;
+
     public int Id { get; }
 
     public string Name { get; }
@@ -46,7 +62,11 @@ public sealed class TreemapNode
     /// <summary>Index into the colour table. Grouped by file type by convention.</summary>
     public int ColorGroup { get; }
 
-    public IReadOnlyList<TreemapNode> Children { get; }
+    /// <summary>
+    /// Direct children. For lazily built nodes the factory runs on every access and the
+    /// result is not retained here, so holding a lazy root does not hold its subtree.
+    /// </summary>
+    public IReadOnlyList<TreemapNode> Children => _childFactory is null ? _children! : _childFactory();
 
     /// <summary>True when this node's children are split as free space rather than folders/files.</summary>
     public bool IsSpace => Kind is NodeKind.FreeSpace or NodeKind.UnknownSpace or NodeKind.MissingData;
@@ -68,7 +88,32 @@ public sealed class TreemapNode
         PhysicalSize = physicalSize;
         LastWriteTime = lastWriteTime;
         ColorGroup = colorGroup;
-        Children = children;
+        _children = children;
+        _childFactory = null;
+    }
+
+    /// <summary>
+    /// Stores the child factory without invoking it.
+    /// </summary>
+    private TreemapNode(
+        int id,
+        string name,
+        NodeKind kind,
+        long logicalSize,
+        long physicalSize,
+        DateTimeOffset? lastWriteTime,
+        int colorGroup,
+        Func<IReadOnlyList<TreemapNode>> childFactory)
+    {
+        Id = id;
+        Name = name;
+        Kind = kind;
+        LogicalSize = logicalSize;
+        PhysicalSize = physicalSize;
+        LastWriteTime = lastWriteTime;
+        ColorGroup = colorGroup;
+        _children = null;
+        _childFactory = childFactory;
     }
 
     /// <summary>
@@ -110,6 +155,91 @@ public sealed class TreemapNode
         }
 
         return new TreemapNode(id, name, kind, logicalSize, physicalSize, lastWriteTime, colorGroup, kids);
+    }
+
+    /// <summary>
+    /// Creates a node whose direct children are produced on demand by
+    /// <paramref name="childFactory"/>. Sizes are never derived: the caller passes the
+    /// already-aggregated totals, so building the node costs no tree walk.
+    /// </summary>
+    /// <remarks>
+    /// Each <see cref="Children"/> access invokes the factory and keeps nothing, so a
+    /// lazy root never pins its subtree. The factory must be pure and idempotent and
+    /// must return a list the caller cannot mutate afterwards (a fresh array or an
+    /// immutable cache entry): concurrent accesses may run it more than once, and -
+    /// unlike <see cref="Create"/> - the result is used as-is, never copied.
+    /// </remarks>
+    public static TreemapNode CreateLazy(
+        int id,
+        string name,
+        NodeKind kind,
+        long logicalSize,
+        long physicalSize,
+        DateTimeOffset? lastWriteTime,
+        int colorGroup,
+        Func<IReadOnlyList<TreemapNode>> childFactory)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        ArgumentNullException.ThrowIfNull(childFactory);
+
+        return new TreemapNode(id, name, kind, logicalSize, physicalSize, lastWriteTime, colorGroup, childFactory);
+    }
+
+    /// <summary>
+    /// Returns a node with <paramref name="extra"/> appended to its children and the
+    /// given totals. A lazy node stays lazy: the factory is composed, never invoked.
+    /// Used to attach synthetic space blocks to a disk-backed root without
+    /// materialising the store behind it.
+    /// </summary>
+    public TreemapNode WithAppendedChildren(IReadOnlyList<TreemapNode> extra, long logicalSize, long physicalSize)
+    {
+        ArgumentNullException.ThrowIfNull(extra);
+
+        if (extra.Count == 0 && logicalSize == LogicalSize && physicalSize == PhysicalSize)
+        {
+            return this;
+        }
+
+        if (_childFactory is not null)
+        {
+            Func<IReadOnlyList<TreemapNode>> inner = _childFactory;
+            return CreateLazy(
+                Id, Name, Kind, logicalSize, physicalSize, LastWriteTime, ColorGroup,
+                () =>
+                {
+                    IReadOnlyList<TreemapNode> own = inner();
+                    if (own.Count == 0)
+                    {
+                        return Freeze(extra);
+                    }
+
+                    TreemapNode[] joined = new TreemapNode[own.Count + extra.Count];
+                    for (int i = 0; i < own.Count; i++)
+                    {
+                        joined[i] = own[i];
+                    }
+
+                    for (int i = 0; i < extra.Count; i++)
+                    {
+                        joined[own.Count + i] = extra[i];
+                    }
+
+                    return Array.AsReadOnly(joined);
+                });
+        }
+
+        TreemapNode[] eager = new TreemapNode[_children!.Count + extra.Count];
+        for (int i = 0; i < _children.Count; i++)
+        {
+            eager[i] = _children[i];
+        }
+
+        for (int i = 0; i < extra.Count; i++)
+        {
+            eager[_children.Count + i] = extra[i];
+        }
+
+        return new TreemapNode(Id, Name, Kind, logicalSize, physicalSize, LastWriteTime, ColorGroup, Array.AsReadOnly(eager));
     }
 
     /// <summary>
