@@ -160,7 +160,7 @@ public class AspectBoundsTests
 }
 
 /// <summary>
-/// Temporary in-place expansion: one branch shows two extra levels, selection of
+/// Temporary in-place expansion: one branch shows one extra level, selection of
 /// another node clears it, files and blank clear it, navigation and filter edits
 /// clear it, and same-source previews retain it only while valid.
 /// </summary>
@@ -318,7 +318,8 @@ public class TemporaryExpansionTests
         // instead of deepening every branch while the toolbar says basic 1.
         Assert.True(controller.ExpandNodeTemporarily(2));
         controller.Relayout(animate: false);
-        Assert.True(FrameHas(controller, 21));
+        Assert.True(FrameHas(controller, 20));
+        Assert.False(FrameHas(controller, 21));
 
         Assert.True(controller.ExpandNodeTemporarily(1));
         Assert.Equal(1, controller.SelectedNodeId);
@@ -341,7 +342,8 @@ public class TemporaryExpansionTests
 
         controller.ExpandNodeTemporarily(2);
         controller.Relayout(animate: false);
-        Assert.True(FrameHas(controller, 21));
+        Assert.True(FrameHas(controller, 20));
+        Assert.False(FrameHas(controller, 21));
 
         // Less at the minimum still returns to minimal by clearing the branch.
         Assert.True(controller.CanDecreaseDetail);
@@ -349,6 +351,7 @@ public class TemporaryExpansionTests
         Assert.Equal(-1, controller.TemporaryExpandedNodeId);
         Assert.Equal(TreemapController.MinDetailDepth, controller.DetailDepth);
         controller.Relayout(animate: false);
+        Assert.False(FrameHas(controller, 20));
         Assert.False(FrameHas(controller, 21));
 
         // More clears the branch while adding its single global generation.

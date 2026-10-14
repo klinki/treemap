@@ -172,7 +172,7 @@ internal sealed class ManagedScanTree
     /// </summary>
     public bool AddFile(
         Folder parent, string leafName, long logical, long physical,
-        DateTimeOffset? lastWrite, ScanIdMap? ids)
+        DateTimeOffset? lastWrite, ScanIdMap? ids, long? layoutWeight = null)
     {
         bool isNew = parent.Files is null || !parent.Files.ContainsKey(leafName);
 
@@ -195,7 +195,9 @@ internal sealed class ManagedScanTree
 
         // The passed basename reference becomes the dictionary key, the id-map key and
         // the node's name: one string, three references, no joined-path copy.
-        TreemapNode node = TreemapNode.Create(id, leafName, NodeKind.File, logical, physical, lastWrite);
+        // The explicit weight (a known allocation, possibly zero) rides along so
+        // previews, the final tree and legacy entry round-trips all weigh alike.
+        TreemapNode node = TreemapNode.Create(id, leafName, NodeKind.File, logical, physical, lastWrite, layoutWeight: layoutWeight);
         parent.Files ??= new Dictionary<string, TreemapNode>(ScanPath.NameComparer);
         parent.Files[leafName] = node;
         return isNew;
@@ -492,8 +494,14 @@ internal sealed class ManagedScanTree
         {
             foreach (TreemapNode node in folder.Files.Values)
             {
+                // Preserve the explicit-weight distinction: a legacy file round-trips
+                // with a null weight (so a rebuilt parent keeps the legacy rule),
+                // while a known allocation (including a known zero alias) round-trips
+                // as explicit. Reporting every LayoutSize as explicit would flip legacy
+                // parents into sum mode on rebuild.
                 yield return new ScanEntry(
-                    Join(prefix, node.Name), NodeKind.File, node.LogicalSize, node.PhysicalSize, node.LastWriteTime);
+                    Join(prefix, node.Name), NodeKind.File, node.LogicalSize, node.PhysicalSize, node.LastWriteTime,
+                    node.HasExplicitLayoutWeight ? node.LayoutSize : null);
             }
         }
 

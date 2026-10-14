@@ -41,6 +41,25 @@ public sealed class TreemapNode
     /// <summary>Allocated size in bytes. May exceed <see cref="LogicalSize"/> for sparse files.</summary>
     public long PhysicalSize { get; }
 
+    /// <summary>
+    /// The size the treemap lays out and the scan accounts: the stored layout weight.
+    /// Leaves default to the legacy rule (allocated when positive, otherwise apparent);
+    /// a subtree containing an explicit known allocation (including a known zero for a
+    /// fully sparse file) weighs the sum of its children's weights instead, so a mixed
+    /// known/unknown subtree weighs the same through every aggregation point.
+    /// </summary>
+    public long LayoutSize { get; }
+
+    /// <summary>
+    /// True when this node carries an explicit known allocation itself (a file created
+    /// with <c>layoutWeight</c>, including a known zero) or contains one anywhere in
+    /// its subtree (a folder whose weight is the sum of children's weights rather
+    /// than the legacy allocated-or-apparent rule). Parents with no explicit weight
+    /// anywhere below keep the exact legacy behaviour, so a Windows tree that never
+    /// heard of weights renders byte-for-byte as before.
+    /// </summary>
+    public bool HasExplicitLayoutWeight { get; }
+
     public DateTimeOffset? LastWriteTime { get; }
 
     /// <summary>Index into the colour table. Grouped by file type by convention.</summary>
@@ -59,7 +78,9 @@ public sealed class TreemapNode
         long physicalSize,
         DateTimeOffset? lastWriteTime,
         int colorGroup,
-        IReadOnlyList<TreemapNode> children)
+        IReadOnlyList<TreemapNode> children,
+        long layoutSize,
+        bool hasExplicitLayoutWeight)
     {
         Id = id;
         Name = name;
@@ -69,6 +90,8 @@ public sealed class TreemapNode
         LastWriteTime = lastWriteTime;
         ColorGroup = colorGroup;
         Children = children;
+        LayoutSize = layoutSize;
+        HasExplicitLayoutWeight = hasExplicitLayoutWeight;
     }
 
     /// <summary>
@@ -90,7 +113,8 @@ public sealed class TreemapNode
         long physicalSize = 0,
         DateTimeOffset? lastWriteTime = null,
         int colorGroup = 0,
-        IReadOnlyList<TreemapNode>? children = null)
+        IReadOnlyList<TreemapNode>? children = null,
+        long? layoutWeight = null)
     {
         IReadOnlyList<TreemapNode> kids = Freeze(children);
 
@@ -109,7 +133,42 @@ public sealed class TreemapNode
             physicalSize = childPhysical;
         }
 
-        return new TreemapNode(id, name, kind, logicalSize, physicalSize, lastWriteTime, colorGroup, kids);
+        // The layout weight is a third total with its own rule: an explicit value
+        // records a known allocation (including a known zero for fully sparse files,
+        // which must not fall back to the apparent size). A parent weighs the sum of
+        // its children's weights only when an explicit weight exists in its subtree
+        // or was supplied for it; otherwise it keeps the exact legacy
+        // allocated-or-apparent rule over its own logical/physical totals, so a tree
+        // that never heard of weights renders byte-for-byte as before. Mixed
+        // known/unknown subtrees sum through every aggregation point (collector,
+        // tree builder, filter projection) without each caller threading policy.
+        long weight;
+        bool hasExplicit;
+        if (layoutWeight.HasValue)
+        {
+            weight = Math.Max(0, layoutWeight.Value);
+            hasExplicit = true;
+        }
+        else if (kids.Count > 0 && HasExplicitDescendant(kids))
+        {
+            weight = SumLayoutWeights(kids);
+            hasExplicit = true;
+        }
+        else if (kids.Count > 0)
+        {
+            // Legacy parent: no explicit weight anywhere below, so the parent weighs
+            // what its own logical/physical totals say, exactly as before weights
+            // existed. The totals were summed from children above when omitted.
+            weight = SizeFormat.DisplaySize(logicalSize, physicalSize);
+            hasExplicit = false;
+        }
+        else
+        {
+            weight = SizeFormat.DisplaySize(logicalSize, physicalSize);
+            hasExplicit = false;
+        }
+
+        return new TreemapNode(id, name, kind, logicalSize, physicalSize, lastWriteTime, colorGroup, kids, weight, hasExplicit);
     }
 
     /// <summary>
@@ -132,11 +191,35 @@ public sealed class TreemapNode
         return Array.AsReadOnly(copy);
     }
 
-    /// <summary>
-    /// The size used for layout. Physical size is preferred when it is known and
-    /// positive, because a treemap answers "what is consuming the disk".
-    /// </summary>
-    public long LayoutSize => PhysicalSize > 0 ? PhysicalSize : LogicalSize;
+    /// <summary>Sums children's layout weights without wrapping.</summary>
+    private static long SumLayoutWeights(IReadOnlyList<TreemapNode> kids)
+    {
+        long total = 0;
+        foreach (TreemapNode child in kids)
+        {
+            long w = child.LayoutSize;
+            if (w > 0)
+            {
+                total = total > long.MaxValue - w ? long.MaxValue : total + w;
+            }
+        }
+
+        return total;
+    }
+
+    /// <summary>True when any child carries an explicit weight in its subtree.</summary>
+    private static bool HasExplicitDescendant(IReadOnlyList<TreemapNode> kids)
+    {
+        foreach (TreemapNode child in kids)
+        {
+            if (child.HasExplicitLayoutWeight)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>
     /// Returns a copy of <paramref name="node"/> with sizes summed from descendants.
@@ -151,7 +234,8 @@ public sealed class TreemapNode
     public static TreemapNode WithAggregatedSizes(
         TreemapNode node,
         long? logicalSizeOverride = null,
-        long? physicalSizeOverride = null)
+        long? physicalSizeOverride = null,
+        long? layoutWeightOverride = null)
     {
         int childCount = node.Children.Count;
 
@@ -186,14 +270,55 @@ public sealed class TreemapNode
         long logical = logicalSizeOverride ?? (childCount > 0 ? childLogical : node.LogicalSize);
         long physical = physicalSizeOverride ?? (childCount > 0 ? childPhysical : node.PhysicalSize);
 
-        if (rebuiltChildren is null && logical == node.LogicalSize && physical == node.PhysicalSize)
+        // The weight follows the same basis as Create: an explicit override wins;
+        // explicit logical/physical overrides (free/unknown space) weigh like a legacy
+        // leaf with those sizes; otherwise a parent re-sums its rebuilt children only
+        // when an explicit weight exists somewhere below, and keeps the legacy
+        // allocated-or-apparent rule over its own totals when it does not. A leaf
+        // keeps the weight it already carries (which preserves a known-zero
+        // allocation that DisplaySize would misread as apparent). A stale explicit
+        // weight on the parent itself is recomputed from its children: folders never
+        // carry their own explicit weight in production, so the children's basis wins.
+        long weight;
+        bool hasExplicit;
+        if (layoutWeightOverride.HasValue)
+        {
+            weight = Math.Max(0, layoutWeightOverride.Value);
+            hasExplicit = true;
+        }
+        else if (logicalSizeOverride.HasValue || physicalSizeOverride.HasValue)
+        {
+            weight = SizeFormat.DisplaySize(logical, physical);
+            hasExplicit = false;
+        }
+        else if (childCount > 0)
+        {
+            IReadOnlyList<TreemapNode> effective = rebuiltChildren ?? node.Children;
+            if (HasExplicitDescendant(effective))
+            {
+                weight = SumLayoutWeights(effective);
+                hasExplicit = true;
+            }
+            else
+            {
+                weight = SizeFormat.DisplaySize(logical, physical);
+                hasExplicit = false;
+            }
+        }
+        else
+        {
+            weight = node.LayoutSize;
+            hasExplicit = node.HasExplicitLayoutWeight;
+        }
+
+        if (rebuiltChildren is null && logical == node.LogicalSize && physical == node.PhysicalSize && weight == node.LayoutSize && hasExplicit == node.HasExplicitLayoutWeight)
         {
             return node;
         }
 
         return new TreemapNode(
             node.Id, node.Name, node.Kind, logical, physical,
-            node.LastWriteTime, node.ColorGroup, rebuiltChildren ?? node.Children);
+            node.LastWriteTime, node.ColorGroup, rebuiltChildren ?? node.Children, weight, hasExplicit);
     }
 
     public override string ToString() => $"{Kind} '{Name}' ({LayoutSize} bytes)";

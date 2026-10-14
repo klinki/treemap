@@ -34,6 +34,7 @@ public sealed class FileSystemScanner
     private readonly IScanBackend? _portableOverride;
     private readonly IScanBackend? _ntfsOverride;
     private readonly Func<string, VolumeSpaceInfo?> _volumeSpaceProvider;
+    private readonly IFileMetadataProvider? _metadataProvider;
 
     /// <summary>
     /// Test seam: when set, the preview timer invokes it before each intermediate
@@ -44,22 +45,26 @@ public sealed class FileSystemScanner
 
     /// <summary>Creates a scanner that picks the best backend for each root.</summary>
     public FileSystemScanner()
+        : this(null, null, null, MacLstatMetadataProvider.TryCreateDefault())
     {
-        _volumeSpaceProvider = ReadVolumeSpace;
     }
 
     /// <summary>
     /// Test seam: substitutes a backend. A null override means "use the real one", so a
-    /// test can replace only the backend it wants to make fail.
+    /// test can replace only the backend it wants to make fail. A null metadata provider
+    /// keeps the legacy managed walk; the public constructor supplies the live macOS
+    /// binding where one exists.
     /// </summary>
     internal FileSystemScanner(
         IScanBackend? portableOverride,
         IScanBackend? ntfsOverride,
-        Func<string, VolumeSpaceInfo?>? volumeSpaceProvider = null)
+        Func<string, VolumeSpaceInfo?>? volumeSpaceProvider = null,
+        IFileMetadataProvider? metadataProvider = null)
     {
         _portableOverride = portableOverride;
         _ntfsOverride = ntfsOverride;
         _volumeSpaceProvider = volumeSpaceProvider ?? ReadVolumeSpace;
+        _metadataProvider = metadataProvider;
     }
 
     /// <summary>
@@ -83,7 +88,8 @@ public sealed class FileSystemScanner
     /// <exception cref="ArgumentException"><paramref name="rootPath"/> is null or blank.</exception>
     /// <exception cref="ArgumentOutOfRangeException">An option is out of range.</exception>
     /// <exception cref="DirectoryNotFoundException">The root does not exist.</exception>
-    /// <exception cref="IOException">The root is not a readable directory, or is a link.</exception>
+    /// <exception cref="IOException">The root is not a readable directory, or is a link, or its native identity could not be read for a requested identity policy.</exception>
+    /// <exception cref="NotSupportedException">Identity policy was requested but no native metadata reader exists on this platform.</exception>
     /// <exception cref="UnauthorizedAccessException">The root cannot be read.</exception>
     /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
     public Task<ScanResult> ScanAsync(
@@ -188,7 +194,7 @@ public sealed class FileSystemScanner
         ScanCollector collector = new(options, progress, fullRootPath.Length);
         ScanRequest request = new(fullRootPath, options, cancellationToken);
 
-        IScanBackend portable = _portableOverride ?? new PortableScanBackend();
+        IScanBackend portable = _portableOverride ?? new PortableScanBackend(_metadataProvider);
 
         ScanBackend? abandoned = null;
         string? fallbackReason = null;

@@ -66,6 +66,22 @@ public readonly record struct ScanProgress(
     long BytesScanned)
 {
     /// <summary>
+    /// Apparent bytes scanned so far: the sum of file lengths. Kept because hosts and
+    /// tests already read it; under an allocated-size policy it grows faster than disk
+    /// usage (sparse files, shared extents) and must never be presented as disk usage.
+    /// </summary>
+    public long ApparentBytesScanned => BytesScanned;
+
+    /// <summary>
+    /// Layout-weight bytes scanned so far: the same basis the map weighs (an explicit
+    /// known allocation where one was recorded, including a known zero for fully
+    /// sparse files, otherwise allocated-or-apparent). Null when the reporter did not
+    /// track it (legacy callers, hand-built ticks): hosts then show the apparent bytes
+    /// alone. When present, hosts must label the two numbers separately and never
+    /// present the apparent value as disk usage.
+    /// </summary>
+    public long? RepresentedBytesScanned { get; init; }
+    /// <summary>
     /// Work progress, 0 to 99 until <see cref="ScanPhase.Finished"/> reports 100.
     /// Native scans report known MFT table traversal across both passes for any root;
     /// portable scans report a discovered-storage estimate for whole-volume scans.

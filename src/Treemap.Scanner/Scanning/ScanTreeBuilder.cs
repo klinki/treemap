@@ -108,6 +108,7 @@ internal static class ScanTreeBuilder
         leaf.Kind = entry.Kind;
         leaf.LogicalSize = entry.LogicalSize;
         leaf.PhysicalSize = entry.PhysicalSize;
+        leaf.LayoutWeight = entry.LayoutWeight;
         leaf.LastWriteTime = entry.LastWriteTime;
     }
 
@@ -212,7 +213,8 @@ internal static class ScanTreeBuilder
         {
             long size = node.Kind == NodeKind.File ? node.LogicalSize : 0;
             long allocated = node.Kind == NodeKind.File ? node.PhysicalSize : 0;
-            return TreemapNode.Create(node.Id, node.Name, node.Kind, size, allocated, node.LastWriteTime);
+            long? weight = node.Kind == NodeKind.File ? node.LayoutWeight : null;
+            return TreemapNode.Create(node.Id, node.Name, node.Kind, size, allocated, node.LastWriteTime, layoutWeight: weight);
         }
 
         TreemapNode[] children = new TreemapNode[node.Children.Count];
@@ -260,6 +262,9 @@ internal static class ScanTreeBuilder
         public long LogicalSize { get; set; }
 
         public long PhysicalSize { get; set; }
+
+        /// <summary>Explicit layout weight for a file leaf, or null for the legacy rule.</summary>
+        public long? LayoutWeight { get; set; }
 
         public DateTimeOffset? LastWriteTime { get; set; }
 

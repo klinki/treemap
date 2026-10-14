@@ -88,6 +88,28 @@ public sealed record ScanOptions
     public bool QueryAllocatedSize { get; init; } = true;
 
     /// <summary>
+    /// Account for native filesystem objects once, by device plus inode, instead of once
+    /// per name. A hard-linked file reached under two names keeps both names visible but
+    /// its bytes are charged a single time (later names become zero-weight aliases); a
+    /// directory reached through two paths (macOS firmlinks) is enumerated once and the
+    /// alias stays an empty folder. Off by default, which preserves the Windows NTFS
+    /// per-name contract where every link carries the whole file. The macOS host enables
+    /// this: without it a whole-disk scan counts firmlinked subtrees twice.
+    /// </summary>
+    public bool DeduplicateFileSystemObjects { get; init; }
+
+    /// <summary>
+    /// Do not descend into directories on a different filesystem than the scan root, and
+    /// leave their entries out of the totals. The root's own filesystem is whatever
+    /// device the root itself lives on, so an explicitly selected external volume scans
+    /// normally as its own root; only mounts below the root are excluded. Off by default,
+    /// so Windows and folder scans keep their exact legacy reach. The macOS host enables
+    /// this: without it a "/" scan adds /dev, mounted disk images and the Recovery
+    /// volume to a 1 TB drive's ledger.
+    /// </summary>
+    public bool StayOnFileSystem { get; init; }
+
+    /// <summary>
     /// Add a free-space block to a volume-root scan. Ignored for any other root: a
     /// folder's own treemap must never be padded with the whole disk's free bytes.
     /// </summary>

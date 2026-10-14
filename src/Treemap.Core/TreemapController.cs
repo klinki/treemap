@@ -68,10 +68,47 @@ public sealed class TreemapController
     private TreemapSnapshot? _displayCache;
     private long _displayFileCount;
 
+    /// <summary>
+    /// Whether the Mac host drives the display through explicit background preparation.
+    /// When false (default, WinForms and all existing callers) the display getters project
+    /// synchronously on first use. When true, they return only the last adopted immutable
+    /// display and never walk the tree inline; new snapshots become visible only through
+    /// <see cref="TryAdoptPreparedDisplay"/>. Enable once on the owning thread.
+    /// </summary>
+    public bool IsPreparedDisplayMode => _preparedDisplayMode;
+
+    private bool _preparedDisplayMode;
+
     private int _temporaryExpandedNodeId = -1;
 
-    /// <summary>Extra descendant levels granted to the temporarily expanded branch.</summary>
-    private const int TemporaryExtraLevels = 2;
+    /// <summary>
+    /// Extra descendant generations granted to the temporarily expanded branch.
+    /// Single-click in-place expansion reveals exactly one extra level: at the default
+    /// detail 1, clicking Users shows david but not Library; clicking david then shows
+    /// Library; clicking Library then shows its immediate children but not grandchildren.
+    /// At a deliberate global depth above 1 the same single extra generation applies on
+    /// top of max(global, targetDepth) (see SquarifyLayout), never two. Direct layout
+    /// callers may still pass any TemporaryExtraDepth they want; this constant only sets
+    /// the controller's single-click policy.
+    /// </summary>
+    private const int TemporaryExtraLevels = 1;
+
+    /// <summary>
+    /// Whether detail-raising input is locked for an active scan. Default false for all
+    /// existing callers (including WinForms); the Mac scan coordinator enables it on its
+    /// main-queue start hop before resetting to the default detail and disables it on its
+    /// main-queue finish hop. While true, <see cref="IncreaseDetail"/>,
+    /// <see cref="DecreaseDetail"/> and <see cref="ExpandNodeTemporarily"/> report no change
+    /// without touching selection, depth or expansion, so live previews stay at level 1.
+    /// Hover, zoom and pan never check this flag.
+    /// </summary>
+    private volatile bool _detailLocked;
+
+    /// <summary>
+    /// Whether detail-raising input is currently locked for an active scan. See
+    /// <see cref="SetDetailLocked"/> for ownership.
+    /// </summary>
+    public bool IsDetailLocked => _detailLocked;
 
     public TreemapController(
         SnapshotPublisher publisher, LayoutOptions? options = null, TimeProvider? timeProvider = null)
@@ -237,11 +274,23 @@ public sealed class TreemapController
     /// Projected snapshot the map displays: the published tree filtered by
     /// <see cref="FilterPattern"/>, or the published snapshot itself when clear.
     /// Cached by source reference and normalized expression; rebuilt per preview.
+    /// In prepared-display mode (Mac host) this never projects inline: it returns the
+    /// last adopted immutable display while a new projection is prepared.
     /// </summary>
     public TreemapSnapshot DisplaySnapshot
     {
         get
         {
+            if (_preparedDisplayMode && _displaySource is not null)
+            {
+                if (_displayFilter.Length > 0 && _displayCache is not null)
+                {
+                    return _displayCache;
+                }
+
+                return _displaySource;
+            }
+
             if (_filterPattern.Length == 0)
             {
                 return _publisher.Current;
@@ -252,11 +301,19 @@ public sealed class TreemapController
         }
     }
 
-    /// <summary>Matching file count over the display projection.</summary>
+    /// <summary>
+    /// Matching file count over the display projection. In prepared-display mode this
+    /// returns the last adopted count without walking the tree inline.
+    /// </summary>
     public long DisplayFileCount
     {
         get
         {
+            if (_preparedDisplayMode && _displaySource is not null)
+            {
+                return _displayFileCount;
+            }
+
             if (_filterPattern.Length == 0)
             {
                 EnsureUnfilteredCount();
@@ -270,6 +327,52 @@ public sealed class TreemapController
 
     /// <summary>Folder temporarily showing extra levels in place, or -1.</summary>
     public int TemporaryExpandedNodeId => _temporaryExpandedNodeId;
+
+    /// <summary>
+    /// Enables or disables the scan detail lock. Default off; only the Mac scan coordinator
+    /// toggles it, always on its owning (AppKit main queue in production) thread: enable once
+    /// per scan start before <see cref="ResetDetailToDefault"/>, disable once per finish.
+    /// No worker may call this. Does not raise <see cref="Changed"/>; the coordinator's scan
+    /// state change drives the host's button refresh.
+    /// </summary>
+    public void SetDetailLocked(bool locked) => _detailLocked = locked;
+
+    /// <summary>
+    /// Scan-boundary reset to the default detail: global depth to
+    /// <see cref="MinDetailDepth"/> with no temporary branch and no selection. Privileged:
+    /// bypasses <see cref="IsDetailLocked"/> so the coordinator's start hop can reset even if
+    /// a previous lock leaked. Returns true when the caller should relayout (depth or
+    /// expansion changed). Selection clearing raises <see cref="ChangeKind.Selection"/>
+    /// immediately like <see cref="ExpandNodeTemporarily"/> does; depth/expansion changes
+    /// are applied silently for the caller's single relayout. Must run on the owning thread.
+    /// </summary>
+    public bool ResetDetailToDefault()
+    {
+        bool selectionChanged = _selectedNodeId != -1;
+        if (selectionChanged)
+        {
+            _selectedNodeId = -1;
+        }
+
+        bool tempChanged = _temporaryExpandedNodeId >= 0;
+        if (tempChanged)
+        {
+            _temporaryExpandedNodeId = -1;
+        }
+
+        bool depthChanged = _options.MaxDepth != MinDetailDepth;
+        if (depthChanged)
+        {
+            _options = _options.With(maxDepth: MinDetailDepth);
+        }
+
+        if (selectionChanged)
+        {
+            Raise(ChangeKind.Selection);
+        }
+
+        return tempChanged || depthChanged;
+    }
 
     /// <summary>
     /// Sets the filename filter. Blank or <c>*</c> clears it. Filename glob with
@@ -308,15 +411,22 @@ public sealed class TreemapController
     }
 
     /// <summary>
-    /// Selects <paramref name="nodeId"/> and grants its branch two extra levels.
+    /// Selects <paramref name="nodeId"/> and grants its branch one extra level in place.
     /// Files and blank (-1) clear the prior expansion. The displayed root never
     /// takes the expansion: expanding it would deepen every branch while the
     /// toolbar still reports basic detail, so a root click only selects it and
-    /// clears any prior branch expansion. Returns whether the
-    /// expansion changed, in which case the caller relayouts.
+    /// clears any prior branch expansion. While <see cref="IsDetailLocked"/> is true
+    /// (active Mac scan) this reports no change without touching selection, depth or
+    /// expansion, so delayed clicks cannot raise detail during live previews. Returns
+    /// whether the expansion changed, in which case the caller relayouts.
     /// </summary>
     public bool ExpandNodeTemporarily(int nodeId)
     {
+        if (_detailLocked)
+        {
+            return false;
+        }
+
         TreemapSnapshot display = DisplaySnapshot;
         int requested = nodeId >= 0 && display.TryGetNode(nodeId, out _) ? nodeId : -1;
         bool isFolder = requested >= 0
@@ -353,14 +463,31 @@ public sealed class TreemapController
     /// </summary>
     public void Relayout(bool animate = true)
     {
-        TreemapSnapshot source = _publisher.Current;
+        TreemapSnapshot published = _publisher.Current;
 
-        if (!SourcesMatch(_focusSource, source.RootPath))
+        // In prepared-display mode the getters return the last adopted display, so the
+        // bookkeeping below resolves against what is actually on screen rather than a
+        // newer unadopted publication. Legacy callers keep resolving against the newest.
+        TreemapSnapshot effectiveSource = _preparedDisplayMode ? DisplaySnapshot : published;
+
+        if (!SourcesMatch(_focusSource, effectiveSource.RootPath))
         {
-            _focusSource = source.RootPath;
+            _focusSource = effectiveSource.RootPath;
             _temporaryExpandedNodeId = -1;
-            _displaySource = null;
-            _displayCache = null;
+            if (!_preparedDisplayMode)
+            {
+                // Preserve an already-prepared projection for this exact source and
+                // filter: TryAdopt ran before Relayout, so clearing here would throw
+                // away the worker's work and rebuild the same tree on the UI thread.
+                bool cacheMatches = ReferenceEquals(_displaySource, published)
+                    && string.Equals(_displayFilter, _filterPattern, StringComparison.Ordinal)
+                    && (_filterPattern.Length == 0 ? _displayCache is null : _displayCache is not null);
+                if (!cacheMatches)
+                {
+                    _displaySource = null;
+                    _displayCache = null;
+                }
+            }
             TreemapSnapshot display = DisplaySnapshot;
             _focusRootNodeId = display.Root.Id;
             _backStack.Clear();
@@ -419,10 +546,17 @@ public sealed class TreemapController
         current.TryGetNode(_focusRootNodeId, out TreemapNode? focusNode);
         focusNode ??= current.Root;
 
+        int[]? ancestorPath = null;
+        if (_temporaryExpandedNodeId >= 0)
+        {
+            ancestorPath = SquarifyLayout.BuildAncestorPath(current, _focusRootNodeId, _temporaryExpandedNodeId);
+        }
+
         LayoutOptions effective = _temporaryExpandedNodeId >= 0
             ? WithoutTemporary(_options).With(
                 temporaryExpandedNodeId: _temporaryExpandedNodeId,
-                temporaryExtraDepth: TemporaryExtraLevels)
+                temporaryExtraDepth: TemporaryExtraLevels,
+                temporaryExpandedAncestorIds: ancestorPath)
             : WithoutTemporary(_options);
         LayoutResult next = SquarifyLayout.Compute(focusNode, ContentBounds, effective);
 
@@ -477,8 +611,9 @@ public sealed class TreemapController
 
     /// <summary>
     /// Handles a left click: selects the cell under the cursor and temporarily
-    /// expands a clicked folder two levels in place. The displayed root, camera
+    /// expands a clicked folder by one extra level in place. The displayed root, camera
     /// and history never change. Relayouts once when the expansion changed.
+    /// While <see cref="IsDetailLocked"/> the expansion call reports no change.
     /// </summary>
     public void Click(float x, float y)
     {
@@ -501,6 +636,24 @@ public sealed class TreemapController
         // Each notch is a fixed ratio so trackpads and wheels feel consistent.
         const float perNotch = 1.15f;
         float factor = MathF.Pow(perNotch, notches);
+
+        _camera.ZoomAt(factor, new PointF(x, y));
+        Raise(ChangeKind.Camera);
+    }
+
+    /// <summary>
+    /// Zooms by a pinch factor, anchored at the cursor. AppKit reports per-event
+    /// magnification deltas, so the caller passes <c>1 + delta</c> for each event.
+    /// Raises <see cref="ChangeKind.Camera"/> so hosts repaint and update navigation
+    /// state, unlike touching <see cref="Camera"/> directly.
+    /// Non-finite or non-positive factors are ignored.
+    /// </summary>
+    public void PinchZoom(float factor, float x, float y)
+    {
+        if (!float.IsFinite(factor) || factor <= 0f || factor == 1f)
+        {
+            return;
+        }
 
         _camera.ZoomAt(factor, new PointF(x, y));
         Raise(ChangeKind.Camera);
@@ -650,11 +803,17 @@ public sealed class TreemapController
     /// <summary>
     /// Shows one more descendant level without touching camera zoom or rescanning.
     /// Clears any temporary branch expansion, so global detail never stacks on
-    /// top of a focused branch. Returns true when the depth or the expansion
-    /// changed, in which case the caller relayouts.
+    /// top of a focused branch. While <see cref="IsDetailLocked"/> (active Mac scan)
+    /// this reports no change without touching state. Returns true when the depth or
+    /// the expansion changed, in which case the caller relayouts.
     /// </summary>
     public bool IncreaseDetail()
     {
+        if (_detailLocked)
+        {
+            return false;
+        }
+
         bool cleared = _temporaryExpandedNodeId >= 0;
         if (cleared)
         {
@@ -681,9 +840,16 @@ public sealed class TreemapController
     /// Shows one fewer descendant level without touching camera zoom.
     /// Clears any temporary branch expansion first, so Less at the minimum
     /// depth still returns an expanded map to minimal instead of doing nothing.
+    /// While <see cref="IsDetailLocked"/> (active Mac scan) this reports no change
+    /// without touching state.
     /// </summary>
     public bool DecreaseDetail()
     {
+        if (_detailLocked)
+        {
+            return false;
+        }
+
         bool cleared = _temporaryExpandedNodeId >= 0;
         if (cleared)
         {
@@ -735,17 +901,24 @@ public sealed class TreemapController
     }
 
     /// <summary>
-    /// Tooltip text for a node: its display path plus logical/allocated size.
+    /// Tooltip text for a node: its display path plus size.
     /// Read from the display projection only, never the filesystem, and cached per
-    /// node, snapshot version and filter so mouse movement does not rebuild the path.
+    /// node, display version and filter so mouse movement does not rebuild the path.
+    /// The version key follows the displayed snapshot (which equals the published
+    /// version in synchronous mode), so a newer unadopted publication in
+    /// prepared-display mode does not invalidate tooltips for what is on screen.
+    /// A known allocation (including a known zero for a fully sparse file) shows
+    /// both apparent and allocated quantities; an unknown allocation keeps the
+    /// legacy single value. The basis check uses only <c>LayoutSize</c> versus the
+    /// legacy rule, never a weight flag, so it stays correct while accounting
+    /// policy evolves. Folder totals are plain sums, not exclusive container usage.
     /// </summary>
     public string GetTooltipText(int nodeId)
     {
-        TreemapSnapshot source = _publisher.Current;
         TreemapSnapshot snapshot = DisplaySnapshot;
 
         if (nodeId == _tooltipNodeId
-            && source.Version == _tooltipVersion
+            && snapshot.Version == _tooltipVersion
             && string.Equals(_filterPattern, _tooltipFilter, StringComparison.Ordinal)
             && _tooltipText is not null)
         {
@@ -756,16 +929,37 @@ public sealed class TreemapController
         if (nodeId >= 0 && snapshot.TryGetNode(nodeId, out TreemapNode? node))
         {
             string path = snapshot.GetPath(nodeId);
-            text = node.PhysicalSize > 0 && node.PhysicalSize != node.LogicalSize
-                ? $"{path}\n{SizeFormat.FormatBytes(node.LogicalSize)} logical, {SizeFormat.FormatBytes(node.PhysicalSize)} allocated"
-                : $"{path}\n{SizeFormat.FormatBytes(SizeFormat.DisplaySize(node.LogicalSize, node.PhysicalSize))}";
+            text = FormatTooltipText(path, node);
         }
 
         _tooltipNodeId = nodeId;
-        _tooltipVersion = source.Version;
+        _tooltipVersion = snapshot.Version;
         _tooltipFilter = _filterPattern;
         _tooltipText = text;
         return text;
+    }
+
+    /// <summary>
+    /// Production tooltip formatting, exposed for tests without UI OCR.
+    /// Shows "<c>logical, allocated</c>" when the allocation is known to differ
+    /// from the apparent size (positive rounded allocation) or when the stored
+    /// layout weight disagrees with the legacy rule (a known zero that legacy
+    /// would misread as apparent). Otherwise shows the single legacy value, so
+    /// unknown-allocation files read exactly as before.
+    /// </summary>
+    public static string FormatTooltipText(string path, TreemapNode node)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        ArgumentNullException.ThrowIfNull(node);
+
+        long legacy = SizeFormat.DisplaySize(node.LogicalSize, node.PhysicalSize);
+        bool basisChanged = node.LayoutSize != legacy;
+        if ((node.PhysicalSize > 0 && node.PhysicalSize != node.LogicalSize) || basisChanged)
+        {
+            return $"{path}\n{SizeFormat.FormatBytes(node.LogicalSize)} logical, {SizeFormat.FormatBytes(node.PhysicalSize)} allocated";
+        }
+
+        return $"{path}\n{SizeFormat.FormatBytes(legacy)}";
     }
 
     /// <summary>Returns and clears accumulated changes since the last call.</summary>
@@ -845,6 +1039,125 @@ public sealed class TreemapController
         return trimmed;
     }
 
+    /// <summary>
+    /// Normalizes a filename filter exactly as <see cref="ApplyFileFilter"/> does:
+    /// blank or <c>*</c> becomes empty (clear). Pure and cheap; safe on any thread.
+    /// </summary>
+    public static string NormalizeFileFilter(string? pattern) => NormalizeFilter(pattern);
+
+    /// <summary>
+    /// Opts into prepared-display mode for the Mac host. After this call the display
+    /// getters return only the last adopted immutable display and never walk the tree
+    /// inline; new snapshots become visible only through
+    /// <see cref="TryAdoptPreparedDisplay"/>. Must run on the thread that owns the
+    /// controller. Does one synchronous baseline capture so the getters have something
+    /// to return until the first prepared adoption; call it early while the tree is
+    /// still the tiny placeholder. Legacy synchronous filtering stays the default when
+    /// this is never called (WinForms and all existing callers).
+    /// </summary>
+    public void EnablePreparedDisplayMode()
+    {
+        if (_preparedDisplayMode)
+        {
+            return;
+        }
+
+        _preparedDisplayMode = true;
+        TreemapSnapshot source = _publisher.Current;
+        if (_filterPattern.Length == 0)
+        {
+            _displaySource = source;
+            _displayFilter = string.Empty;
+            _displayCache = null;
+            _displayFileCount = CountFiles(source.Root);
+        }
+        else
+        {
+            EnsureDisplayCache();
+        }
+    }
+
+    /// <summary>
+    /// Prepares a display projection for <paramref name="source"/> and a normalized
+    /// pattern without touching live controller state. Pure: reads only the immutable
+    /// <paramref name="source"/>, so a worker may call it while the UI thread owns
+    /// the controller. Pair with <see cref="TryAdoptPreparedDisplay"/> on the UI thread.
+    /// </summary>
+    /// <param name="source">Snapshot to project; never mutated.</param>
+    /// <param name="normalizedPattern">Already-normalized via <see cref="NormalizeFileFilter"/>.</param>
+    /// <returns>The display snapshot to show plus its matching file count.</returns>
+    public static (TreemapSnapshot Display, long FileCount) PrepareFilteredDisplay(
+        TreemapSnapshot source, string normalizedPattern)
+        => PrepareFilteredDisplay(source, normalizedPattern, CancellationToken.None);
+
+    /// <summary>
+    /// Cancellable preparation for the display-preparation worker. Checks
+    /// <paramref name="cancellationToken"/> at each visited node so superseded or
+    /// closing work stops promptly instead of walking a stale huge tree to the end.
+    /// Pure and worker-safe like the uncancelled overload.
+    /// </summary>
+    public static (TreemapSnapshot Display, long FileCount) PrepareFilteredDisplay(
+        TreemapSnapshot source, string normalizedPattern, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+
+        normalizedPattern ??= string.Empty;
+        if (normalizedPattern.Length == 0)
+        {
+            return (source, CountFiles(source.Root, cancellationToken));
+        }
+
+        (TreemapNode Root, long FileCount) projected = ProjectForFilter(
+            source.Root, normalizedPattern, cancellationToken);
+        var display = new TreemapSnapshot(
+            projected.Root, source.Version, source.Timestamp, source.RootPath);
+        return (display, projected.FileCount);
+    }
+
+    /// <summary>
+    /// Installs a projection prepared by <see cref="PrepareFilteredDisplay(TreemapSnapshot, string)"/> without
+    /// re-walking the tree. Must run on the UI thread that owns the controller;
+    /// workers must never call it. Succeeds only while <paramref name="source"/> is
+    /// still the published snapshot; stale preparations are dropped (false) so a new
+    /// scan or filter never gets overwritten. Does not change <see cref="FilterPattern"/>:
+    /// call <see cref="ApplyFileFilter"/> afterwards, which then hits this cache.
+    /// </summary>
+    public bool TryAdoptPreparedDisplay(
+        TreemapSnapshot source,
+        string normalizedPattern,
+        TreemapSnapshot display,
+        long fileCount)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(display);
+
+        normalizedPattern ??= string.Empty;
+        if (!ReferenceEquals(_publisher.Current, source))
+        {
+            return false;
+        }
+
+        if (normalizedPattern.Length == 0)
+        {
+            if (!ReferenceEquals(display, source))
+            {
+                return false;
+            }
+
+            _displaySource = source;
+            _displayFilter = string.Empty;
+            _displayCache = null;
+            _displayFileCount = fileCount;
+            return true;
+        }
+
+        _displaySource = source;
+        _displayFilter = normalizedPattern;
+        _displayCache = display;
+        _displayFileCount = fileCount;
+        return true;
+    }
+
     private void EnsureUnfilteredCount()
     {
         TreemapSnapshot source = _publisher.Current;
@@ -878,12 +1191,16 @@ public sealed class TreemapController
     }
 
     private static long CountFiles(TreemapNode root)
+        => CountFiles(root, CancellationToken.None);
+
+    private static long CountFiles(TreemapNode root, CancellationToken cancellationToken)
     {
         long count = 0;
         Stack<TreemapNode> stack = new();
         stack.Push(root);
         while (stack.Count > 0)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             TreemapNode node = stack.Pop();
             if (node.Kind == NodeKind.File)
             {
@@ -902,16 +1219,25 @@ public sealed class TreemapController
     }
 
     private static (TreemapNode Root, long FileCount) ProjectForFilter(TreemapNode root, string pattern)
+        => ProjectForFilter(root, pattern, CancellationToken.None);
+
+    private static (TreemapNode Root, long FileCount) ProjectForFilter(
+        TreemapNode root, string pattern, CancellationToken cancellationToken)
     {
         long files = 0;
-        TreemapNode? projected = ProjectNode(root, pattern, isRoot: true, ref files);
+        TreemapNode? projected = ProjectNode(root, pattern, isRoot: true, ref files, cancellationToken);
         projected ??= TreemapNode.Create(
             root.Id, root.Name, root.Kind, 0, 0, root.LastWriteTime, root.ColorGroup);
         return (projected, files);
     }
 
     private static TreemapNode? ProjectNode(TreemapNode node, string pattern, bool isRoot, ref long files)
+        => ProjectNode(node, pattern, isRoot, ref files, CancellationToken.None);
+
+    private static TreemapNode? ProjectNode(
+        TreemapNode node, string pattern, bool isRoot, ref long files, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (node.IsSpace)
         {
             return null;
@@ -933,7 +1259,7 @@ public sealed class TreemapController
         long physical = 0;
         foreach (TreemapNode child in node.Children)
         {
-            TreemapNode? match = ProjectNode(child, pattern, isRoot: false, ref files);
+            TreemapNode? match = ProjectNode(child, pattern, isRoot: false, ref files, cancellationToken);
             if (match is null)
             {
                 continue;
@@ -976,11 +1302,27 @@ public sealed class TreemapController
     /// <summary>
     /// Returns options without any temporary-expansion override, copying when
     /// needed so the shared <see cref="LayoutOptions.Default"/> is never mutated.
+    /// Clears the ancestor path as well: a stale path with a cleared target id
+    /// must never leak into the next expansion.
     /// </summary>
     private static LayoutOptions WithoutTemporary(LayoutOptions options)
-        => options.TemporaryExpandedNodeId == -1 && options.TemporaryExtraDepth == 0
-            ? options
-            : options.With(temporaryExpandedNodeId: -1, temporaryExtraDepth: 0);
+    {
+        if (options.TemporaryExpandedNodeId == -1 && options.TemporaryExtraDepth == 0 && options.TemporaryExpandedAncestorIds is null)
+        {
+            return options;
+        }
+
+        return new LayoutOptions
+        {
+            MinCellSize = options.MinCellSize,
+            MaxDepth = options.MaxDepth,
+            InnerPadding = options.InnerPadding,
+            ShowHeaders = options.ShowHeaders,
+            HeaderHeight = options.HeaderHeight,
+            ShowFreeSpace = options.ShowFreeSpace,
+            ShowUnknownSpace = options.ShowUnknownSpace,
+        };
+    }
 
     /// <summary>True when the camera differs from a fresh fit of the viewport.</summary>
     private bool IsCameraOffFit()

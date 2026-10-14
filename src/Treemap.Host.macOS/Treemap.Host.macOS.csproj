@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-macos</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>Treemap.Host.MacOS</RootNamespace>
+    <AssemblyName>TreemapMacOS</AssemblyName>
+    <SupportedOSPlatformVersion>14.0</SupportedOSPlatformVersion>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="SkiaSharp" Version="4.153.1" />
+    <PackageReference Include="SkiaSharp.NativeAssets.macOS" Version="4.153.1" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Treemap.Core\Treemap.Core.csproj" />
+    <ProjectReference Include="..\Treemap.Scanner\Treemap.Scanner.csproj" />
+    <ProjectReference Include="..\Treemap.Skia\Treemap.Skia.csproj" />
+  </ItemGroup>
+</Project>

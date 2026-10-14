@@ -34,7 +34,15 @@ public static class SquarifyLayout
             return LayoutResult.Empty;
         }
 
-        int effectiveMax = EffectiveMaxDepth(options);
+        // Path-aware expansion: the controller supplies the focus-to-target id path
+        // (inclusive) built from snapshot parent links in O(depth). Direct callers
+        // with no path keep the legacy shallow single-id behavior.
+        int[]? validPath = GetValidAncestorPath(options, root.Id);
+        int targetDepth = validPath is null ? -1 : validPath.Length - 1;
+        int globalLimit = Math.Min(64, options.MaxDepth);
+        int extendedLimit = ExtendedLimitFor(options, targetDepth);
+        bool tempActive = options.TemporaryExpandedNodeId >= 0 && options.TemporaryExtraDepth > 0;
+        int effectiveMax = tempActive ? extendedLimit : globalLimit;
         List<LayoutCell> cells = new(capacity: 512);
 
         // One reusable scratch buffer per depth level. Depth is bounded by
@@ -53,9 +61,12 @@ public static class SquarifyLayout
         {
             RectF header = RectF.Empty;
             RectF content = bounds;
-            bool rootExpanded = root.Id == options.TemporaryExpandedNodeId;
+            bool rootIsTarget = tempActive && root.Id == options.TemporaryExpandedNodeId;
+            bool rootIsOnPath = IsOnPath(validPath, depth: 0, root.Id);
+            bool rootUseExtended = tempActive && (rootIsTarget || rootIsOnPath);
+            bool rootExpandedSubtree = rootIsTarget;
             if (WantsHeader(hasChildren: root.Children.Count > 0, root.Kind, options)
-                && IsExpanded(root, depth: 0, bounds, options, rootExpanded))
+                && IsExpanded(root, depth: 0, bounds, options, rootUseExtended, globalLimit, extendedLimit))
             {
                 float strip = options.HeaderHeight;
                 RectF remainder = new(bounds.X, bounds.Y + strip, bounds.Width, bounds.Height - strip);
@@ -85,19 +96,155 @@ public static class SquarifyLayout
                 HeaderBounds = header,
                 LogicalSize = root.LogicalSize,
                 PhysicalSize = root.PhysicalSize,
+                LayoutWeight = root.LayoutSize,
             });
 
-            if (root.Children.Count > 0 && IsExpanded(root, depth: 0, bounds, options, rootExpanded) && !content.IsEmpty)
+            if (root.Children.Count > 0 && IsExpanded(root, depth: 0, bounds, options, rootUseExtended, globalLimit, extendedLimit) && !content.IsEmpty)
             {
                 buffers[1] = Fill(buffers[1], root.Children, options, out int rootChildCount);
                 Normalize(buffers[1], rootChildCount, content.Area);
                 Squarify(
                     buffers[1], rootChildCount, content, depth: 1, parentIndex: rootCell,
-                    options, cells, buffers, totalArea, rootExpanded);
+                    options, cells, buffers, totalArea, rootExpandedSubtree,
+                    validPath, globalLimit, extendedLimit);
             }
         }
 
         return LayoutResult.Build(cells, rootCell);
+    }
+
+    /// <summary>
+    /// Builds the ancestor id path from the layout root (focus) to
+    /// <paramref name="expandedNodeId"/>, inclusive, using only snapshot parent
+    /// links. O(depth): one dictionary/page lookup per level, never a tree scan.
+    /// Returns null when the expansion is inactive, the target is unknown, or the
+    /// target is not a descendant of the focus (unusable path: the caller falls
+    /// back to legacy shallow behavior). The controller calls this on the UI
+    /// thread during Relayout and hands the result to <see cref="LayoutOptions"/>
+    /// as <c>TemporaryExpandedAncestorIds</c>.
+    /// </summary>
+    public static int[]? BuildAncestorPath(TreemapSnapshot snapshot, int focusRootId, int expandedNodeId)
+    {
+        if (snapshot is null || expandedNodeId < 0)
+        {
+            return null;
+        }
+
+        if (!snapshot.TryGetNode(expandedNodeId, out _))
+        {
+            return null;
+        }
+
+        // Target at the focus needs no path: the controller never expands the
+        // display root (it clears instead), and the layout treats a missing path
+        // as legacy. Return the single-element path so direct callers can still
+        // express root-target if they must; the layout validates it like any path.
+        if (expandedNodeId == focusRootId)
+        {
+            return [focusRootId];
+        }
+
+        // Walk parents up to the focus. Iteration is bounded by NodeCount + 1 so a
+        // corrupted index cannot loop forever; depth itself bounds the allocation.
+        List<int> reversed = new(capacity: 16);
+        int current = expandedNodeId;
+        int guard = snapshot.NodeCount + 1;
+        while (guard-- > 0)
+        {
+            reversed.Add(current);
+            if (current == focusRootId)
+            {
+                break;
+            }
+
+            if (!snapshot.TryGetParent(current, out int parent))
+            {
+                return null;
+            }
+
+            current = parent;
+        }
+
+        if (reversed.Count == 0 || reversed[^1] != focusRootId)
+        {
+            return null;
+        }
+
+        reversed.Reverse();
+        return reversed.ToArray();
+    }
+
+    /// <summary>
+    /// Validates the controller-supplied ancestor path: temporary branch active,
+    /// non-empty, starting at the layout root and ending at the expanded node.
+    /// Returns the path when usable, else null for legacy shallow fallback.
+    /// O(1): two array-end comparisons, never a tree walk.
+    /// </summary>
+    internal static int[]? GetValidAncestorPath(LayoutOptions options, int rootId)
+    {
+        if (options.TemporaryExpandedNodeId < 0 || options.TemporaryExtraDepth <= 0)
+        {
+            return null;
+        }
+
+        int[]? path = options.TemporaryExpandedAncestorIds;
+        if (path is null || path.Length == 0)
+        {
+            return null;
+        }
+
+        if (path[0] != rootId)
+        {
+            return null;
+        }
+
+        if (path[path.Length - 1] != options.TemporaryExpandedNodeId)
+        {
+            return null;
+        }
+
+        return path;
+    }
+
+    /// <summary>O(1) on-path test: the only on-path node at a layout depth is the path entry there.</summary>
+    private static bool IsOnPath(int[]? validPath, int depth, int nodeId)
+    {
+        if (validPath is null)
+        {
+            return false;
+        }
+
+        if ((uint)depth >= (uint)validPath.Length)
+        {
+            return false;
+        }
+
+        return validPath[depth] == nodeId;
+    }
+
+    /// <summary>
+    /// Extended depth for the temporary branch: the normal budget extended for the
+    /// target subtree, with the target's own depth folded in so a nested target
+    /// already at depth 3 still shows its extra generations beneath it
+    /// (max(globalDepth, targetDepth) + extra, capped at 64). A missing path
+    /// (<paramref name="targetDepth"/> &lt; 0) keeps the legacy globalDepth + extra.
+    /// The controller's single-click policy passes extra 1; direct callers may pass
+    /// any value (including 2) through the same generic formula.
+    /// </summary>
+    private static int ExtendedLimitFor(LayoutOptions options, int targetDepth)
+    {
+        if (options.TemporaryExpandedNodeId < 0 || options.TemporaryExtraDepth <= 0)
+        {
+            return Math.Min(64, options.MaxDepth);
+        }
+
+        if (targetDepth < 0)
+        {
+            return CappedWithExtra(options.MaxDepth, options.TemporaryExtraDepth);
+        }
+
+        int basis = options.MaxDepth > targetDepth ? options.MaxDepth : targetDepth;
+        return CappedWithExtra(basis, options.TemporaryExtraDepth);
     }
 
     /// <summary>
@@ -106,6 +253,9 @@ public static class SquarifyLayout
     /// buffers stay fixed-size; larger <see cref="LayoutOptions.MaxDepth"/> or
     /// <see cref="LayoutOptions.TemporaryExtraDepth"/> values saturate at 64
     /// rather than allocating unbounded buffers or recursing past them.
+    /// Legacy overload without a layout root: path-aware depth cannot be derived,
+    /// so this keeps the shallow globalDepth + extra semantics. <see cref="Compute"/>
+    /// uses the root-aware overload below when a path is present.
     /// </summary>
     internal static int EffectiveMaxDepth(LayoutOptions options)
     {
@@ -117,14 +267,25 @@ public static class SquarifyLayout
         return CappedWithExtra(options.MaxDepth, options.TemporaryExtraDepth);
     }
 
-    private static int LimitFor(LayoutOptions options, bool inExpandedBranch)
+    /// <summary>
+    /// Path-aware effective max for a layout rooted at <paramref name="rootId"/>:
+    /// max(globalDepth, targetDepth) + extra when a valid ancestor path is present,
+    /// else the legacy overload. Still hard-capped at 64.
+    /// </summary>
+    internal static int EffectiveMaxDepth(LayoutOptions options, int rootId)
     {
-        if (inExpandedBranch && options.TemporaryExpandedNodeId >= 0 && options.TemporaryExtraDepth > 0)
+        if (options.TemporaryExpandedNodeId < 0 || options.TemporaryExtraDepth <= 0)
+        {
+            return Math.Min(64, options.MaxDepth);
+        }
+
+        int[]? path = GetValidAncestorPath(options, rootId);
+        if (path is null)
         {
             return CappedWithExtra(options.MaxDepth, options.TemporaryExtraDepth);
         }
 
-        return Math.Min(64, options.MaxDepth);
+        return ExtendedLimitFor(options, path.Length - 1);
     }
 
     /// <summary>
@@ -185,12 +346,15 @@ public static class SquarifyLayout
     /// True when a node at <paramref name="depth"/> in <paramref name="rect"/> will
     /// actually show children: depth budget remains, a visible child exists, and
     /// the rect leaves usable child space after any header strip and padding.
-    /// The temporary branch uses its extended limit; every other branch keeps
-    /// the normal <see cref="LayoutOptions.MaxDepth"/>.
+    /// The temporary branch (target subtree plus on-path ancestors) uses its
+    /// extended limit; every other branch keeps the normal max.
     /// </summary>
-    private static bool IsExpanded(TreemapNode node, int depth, in RectF rect, LayoutOptions options, bool inExpandedBranch = false)
+    private static bool IsExpanded(
+        TreemapNode node, int depth, in RectF rect, LayoutOptions options,
+        bool useExtended, int globalLimit, int extendedLimit)
     {
-        if (node.Children.Count == 0 || depth >= LimitFor(options, inExpandedBranch))
+        int limit = useExtended ? extendedLimit : globalLimit;
+        if (node.Children.Count == 0 || depth >= limit)
         {
             return false;
         }
@@ -254,8 +418,12 @@ public static class SquarifyLayout
         List<LayoutCell> cells,
         Entry[][] buffers,
         float totalArea,
-        bool parentInExpandedBranch = false)
+        bool parentInExpandedSubtree = false,
+        int[]? validPath = null,
+        int globalLimit = 48,
+        int extendedLimit = 48)
     {
+        bool tempActive = options.TemporaryExpandedNodeId >= 0 && options.TemporaryExtraDepth > 0;
         RectF remaining = rect;
         int i = 0;
 
@@ -313,9 +481,13 @@ public static class SquarifyLayout
                     height = MathF.Min(height, remaining.Bottom - y);
 
                     RectF cell = new(remaining.X, y, columnWidth, height);
-                    bool inExpanded = parentInExpandedBranch
-                        || entries[k].Node.Id == options.TemporaryExpandedNodeId;
-                    Emit(entries[k].Node, cell, depth, parentIndex, options, cells, buffers, totalArea, inExpanded);
+                    // Expanded-subtree flag only: on-path ancestors do NOT propagate
+                    // to off-path siblings, so unrelated branches keep the global
+                    // limit. The on-path child itself is recognised inside Emit via
+                    // the depth-indexed path check.
+                    bool childSubtree = parentInExpandedSubtree
+                        || (tempActive && entries[k].Node.Id == options.TemporaryExpandedNodeId);
+                    Emit(entries[k].Node, cell, depth, parentIndex, options, cells, buffers, totalArea, childSubtree, validPath, globalLimit, extendedLimit);
 
                     y += height;
                     if (y >= remaining.Bottom - 1e-6f)
@@ -339,9 +511,9 @@ public static class SquarifyLayout
                     width = MathF.Min(width, remaining.Right - x);
 
                     RectF cell = new(x, remaining.Y, width, rowHeight);
-                    bool inExpandedRow = parentInExpandedBranch
-                        || entries[k].Node.Id == options.TemporaryExpandedNodeId;
-                    Emit(entries[k].Node, cell, depth, parentIndex, options, cells, buffers, totalArea, inExpandedRow);
+                    bool childSubtreeRow = parentInExpandedSubtree
+                        || (tempActive && entries[k].Node.Id == options.TemporaryExpandedNodeId);
+                    Emit(entries[k].Node, cell, depth, parentIndex, options, cells, buffers, totalArea, childSubtreeRow, validPath, globalLimit, extendedLimit);
 
                     x += width;
                     if (x >= remaining.Right - 1e-6f)
@@ -366,7 +538,10 @@ public static class SquarifyLayout
         List<LayoutCell> cells,
         Entry[][] buffers,
         float totalArea,
-        bool inExpandedBranch = false)
+        bool parentInExpandedSubtree = false,
+        int[]? validPath = null,
+        int globalLimit = 48,
+        int extendedLimit = 48)
     {
         if (!IsRenderable(rect, options))
         {
@@ -375,7 +550,12 @@ public static class SquarifyLayout
         }
 
         bool hasChildren = node.Children.Count > 0;
-        int limit = LimitFor(options, inExpandedBranch);
+        bool tempActive = options.TemporaryExpandedNodeId >= 0 && options.TemporaryExtraDepth > 0;
+        bool isTarget = tempActive && node.Id == options.TemporaryExpandedNodeId;
+        bool isOnPath = IsOnPath(validPath, depth, node.Id);
+        bool currentExpandedSubtree = parentInExpandedSubtree || isTarget;
+        bool useExtended = tempActive && (currentExpandedSubtree || isOnPath);
+        int limit = useExtended ? extendedLimit : globalLimit;
 
         int AddCollapsed()
         {
@@ -393,13 +573,15 @@ public static class SquarifyLayout
                 HeaderBounds = RectF.Empty,
                 LogicalSize = node.LogicalSize,
                 PhysicalSize = node.PhysicalSize,
+                LayoutWeight = node.LayoutSize,
             });
             return index;
         }
 
         // Collapsed when the depth budget is spent or there is nothing visible to
         // expand into: no header, no recursion, centred label.
-        // The temporary branch uses its extended limit; other branches keep MaxDepth.
+        // The target subtree and on-path ancestors use the extended limit; other
+        // branches keep the global max.
         if (!hasChildren || depth >= limit || !HasExpandableChildren(node, options))
         {
             return AddCollapsed();
@@ -453,6 +635,7 @@ public static class SquarifyLayout
             HeaderBounds = header,
             LogicalSize = node.LogicalSize,
             PhysicalSize = node.PhysicalSize,
+            LayoutWeight = node.LayoutSize,
         });
 
         int nextDepth = depth + 1;
@@ -467,7 +650,7 @@ public static class SquarifyLayout
         Normalize(buffer, childCount, inner.Area);
 
         Squarify(
-            buffer, childCount, inner, nextDepth, selfIndex, options, cells, buffers, totalArea, inExpandedBranch);
+            buffer, childCount, inner, nextDepth, selfIndex, options, cells, buffers, totalArea, currentExpandedSubtree, validPath, globalLimit, extendedLimit);
 
         return selfIndex;
     }

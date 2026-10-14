@@ -94,6 +94,7 @@ public sealed class TreemapAnimator
                 HeaderBounds = layout.HeaderBounds[i],
                 LogicalSize = layout.LogicalSizes[i],
                 PhysicalSize = layout.PhysicalSizes[i],
+                LayoutWeight = layout.LayoutWeights[i],
             });
         }
     }

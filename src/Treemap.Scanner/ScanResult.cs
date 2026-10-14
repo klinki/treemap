@@ -21,10 +21,12 @@ namespace Treemap.Scanning;
 /// </para>
 ///
 /// <para>
-/// <b>Hard links.</b> A hard-linked file appears under every directory it is linked into,
-/// each name getting its own node and its own contribution - which is what the portable
-/// backend does too, so a fallback does not change the shape of the tree. The consequence
-/// is deliberate: <b>totals count a hard-linked file once per link</b>.
+/// <b>Hard links.</b> By default a hard-linked file appears under every directory it
+/// is linked into, each name getting its own node and its own contribution - which is
+/// what the portable backend does too, so a fallback does not change the shape of the
+/// tree. The consequence is deliberate: <b>totals count a hard-linked file once per
+/// link</b>. With <see cref="ScanOptions.DeduplicateFileSystemObjects"/> instead, extra
+/// names become visible zero-weight aliases and bytes are counted once.
 /// <see cref="HardLinkedFileCount"/> reports the extra nodes so a host can warn about it.
 /// </para>
 /// </remarks>
@@ -71,7 +73,13 @@ public sealed record ScanResult
     /// <summary>Sum of apparent file lengths across all nodes, hard links included.</summary>
     public long TotalLogicalSize { get; init; }
 
-    /// <summary>Sum of allocated sizes across all nodes, or 0 when allocation is unavailable.</summary>
+    /// <summary>
+    /// Sum of allocated sizes across all nodes, or 0 when allocation is unavailable. With
+    /// <see cref="ScanOptions.DeduplicateFileSystemObjects"/> each object contributes
+    /// once no matter how many names reach it, matching the map; otherwise a hard-linked
+    /// file counts once per link. Per-file allocated sums count shared extents (APFS
+    /// clones) per file, so this is not exclusive container usage.
+    /// </summary>
     public long TotalPhysicalSize { get; init; }
 
     /// <summary>Free-space node added for a volume-root scan, or 0.</summary>
@@ -97,7 +105,10 @@ public sealed record ScanResult
     /// <summary>
     /// Extra nodes produced by hard links: a file linked into N directories contributes N
     /// nodes and this is N - 1. 0 when the backend cannot see link counts, which is the
-    /// case for the portable backend on every platform.
+    /// case for the portable backend on every platform. With
+    /// <see cref="ScanOptions.DeduplicateFileSystemObjects"/> the portable backend does
+    /// see identities, and identity-deduped aliases are counted here too - while their
+    /// bytes are counted once.
     /// </summary>
     public long HardLinkedFileCount { get; init; }
 

@@ -18,7 +18,7 @@ internal sealed class DirectoryWorkQueue
     private int _scanning;
     private bool _stopped;
 
-    public void Enqueue(DirectoryInfo directory, int depth)
+    public void Enqueue(DirectoryInfo directory, int depth, FileSystemIdentity? expectedIdentity = null)
     {
         lock (_gate)
         {
@@ -27,7 +27,7 @@ internal sealed class DirectoryWorkQueue
                 return;
             }
 
-            _pending.Enqueue(new Work(directory, depth));
+            _pending.Enqueue(new Work(directory, depth, expectedIdentity));
             Monitor.PulseAll(_gate);
         }
     }
@@ -99,5 +99,5 @@ internal sealed class DirectoryWorkQueue
         }
     }
 
-    public readonly record struct Work(DirectoryInfo Directory, int Depth);
+    public readonly record struct Work(DirectoryInfo Directory, int Depth, FileSystemIdentity? ExpectedIdentity = null);
 }

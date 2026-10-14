@@ -162,6 +162,7 @@ public sealed class LayoutTween
                     HeaderBounds = _from.HeaderBounds[source],
                     LogicalSize = _from.LogicalSizes[source],
                     PhysicalSize = _from.PhysicalSizes[source],
+                    LayoutWeight = _from.LayoutWeights[source],
                 });
             }
             else if (entry.IsEntering)
@@ -183,6 +184,7 @@ public sealed class LayoutTween
                     HeaderBounds = _to.HeaderBounds[target],
                     LogicalSize = _to.LogicalSizes[target],
                     PhysicalSize = _to.PhysicalSizes[target],
+                    LayoutWeight = _to.LayoutWeights[target],
                 });
             }
             else
@@ -208,6 +210,7 @@ public sealed class LayoutTween
                     HeaderBounds = LerpHeader(_from.HeaderBounds[source], _to.HeaderBounds[target], bounds, t),
                     LogicalSize = _to.LogicalSizes[target],
                     PhysicalSize = _to.PhysicalSizes[target],
+                    LayoutWeight = _to.LayoutWeights[target],
                 });
             }
         }
@@ -430,4 +433,13 @@ public readonly struct TweenedCell
 
     /// <summary>Allocated size in bytes, for labels and tooltips.</summary>
     public long PhysicalSize { get; init; }
+
+    /// <summary>
+    /// Actual layout weight in bytes, or null for legacy manually-built frames.
+    /// Retained and entering cells read the target endpoint's weight; departing
+    /// cells keep the source endpoint's weight. Renderers use it when present and
+    /// fall back to <c>SizeFormat.DisplaySize</c> only when absent, so a known-zero
+    /// sparse cell labels as zero instead of resurrecting its apparent size.
+    /// </summary>
+    public long? LayoutWeight { get; init; }
 }

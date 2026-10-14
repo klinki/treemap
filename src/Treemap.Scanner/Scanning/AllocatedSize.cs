@@ -6,7 +6,8 @@ namespace Treemap.Scanning;
 /// Reads a file's allocated ("on disk") size. A platform that will not answer reports 0
 /// with <c>available == false</c>, which <see cref="TreemapNode.LayoutSize"/> already reads
 /// as "fall back to the logical size", so a scan without allocation still renders at true
-/// scale.
+/// scale. Windows answers through the compressed-size API; macOS answers from the
+/// inode's block count without following links or opening the file.
 /// </summary>
 /// <remarks>
 /// The only thing this needs from the Windows interop layer is
@@ -25,6 +26,21 @@ internal static class AllocatedSize
     /// </summary>
     public static long Read(string path, out bool available)
     {
+        // macOS answers from the inode's 512-byte block count via lstat: no follow, no
+        // open, and a known zero for fully sparse files. Shared extents (APFS clones)
+        // are counted per file, so this is a per-file cost, not exclusive volume use.
+        if (OperatingSystem.IsMacOS())
+        {
+            if (MacLstatMetadataProvider.TryGetAllocation(path, out long macAllocated))
+            {
+                available = true;
+                return macAllocated;
+            }
+
+            available = false;
+            return 0;
+        }
+
         if (!OperatingSystem.IsWindows())
         {
             available = false;

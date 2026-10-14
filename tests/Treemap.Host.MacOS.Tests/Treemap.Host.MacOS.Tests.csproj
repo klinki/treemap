@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Treemap.Core\Treemap.Core.csproj" />
+    <ProjectReference Include="..\..\src\Treemap.Scanner\Treemap.Scanner.csproj" />
+  </ItemGroup>
+
+  <!-- AppKit-free production sources: the coordinator and arg parser have no
+       AppKit dependency, so portable tests link them directly instead of
+       referencing the net10.0-macos host (which would force the macOS workload
+       on every test run). -->
+  <ItemGroup>
+    <Compile Include="..\..\src\Treemap.Host.macOS\ScanCoordinator.cs" Link="Host\ScanCoordinator.cs" />
+    <Compile Include="..\..\src\Treemap.Host.macOS\LaunchArgs.cs" Link="Host\LaunchArgs.cs" />
+    <Compile Include="..\..\src\Treemap.Host.macOS\DisplayPreparationCoordinator.cs" Link="Host\DisplayPreparationCoordinator.cs" />
+  </ItemGroup>
+
+</Project>

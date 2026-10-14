@@ -19,10 +19,12 @@ public sealed class RenderState
     public bool ShowLabels { get; init; } = true;
 
     /// <summary>Minimum font size in device pixels; smaller labels are dropped.</summary>
-    public float MinFontSize { get; init; } = 6f;
+    /// <remarks>Settable so Retina hosts can scale logical point sizes by the backing factor.</remarks>
+    public float MinFontSize { get; set; } = 6f;
 
     /// <summary>Starting font size in device pixels, shrunk to fit the mapped cell.</summary>
-    public float BaseFontSize { get; init; } = 12f;
+    /// <remarks>Settable so Retina hosts can scale logical point sizes by the backing factor.</remarks>
+    public float BaseFontSize { get; set; } = 12f;
 
     public string FontFamily { get; init; } = "Segoe UI";
 }
@@ -180,6 +182,7 @@ public sealed class TreemapRenderer : IDisposable
                 HeaderBounds = layout.HeaderBounds[i],
                 LogicalSize = layout.LogicalSizes[i],
                 PhysicalSize = layout.PhysicalSizes[i],
+                LayoutWeight = layout.LayoutWeights[i],
             });
         }
 
@@ -270,7 +273,7 @@ public sealed class TreemapRenderer : IDisposable
                 }
 
                 string name = NameFor(cell);
-                string size = SizeFormat.FormatBytes(SizeFormat.DisplaySize(cell.LogicalSize, cell.PhysicalSize));
+                string size = FormatCellSize(cell);
 
                 if (!cell.HeaderBounds.IsEmpty)
                 {
@@ -534,6 +537,33 @@ public sealed class TreemapRenderer : IDisposable
 
     private string NameFor(TweenedCell cell)
         => NameResolver?.Invoke(cell.NodeId) ?? cell.NodeId.ToString();
+
+    /// <summary>
+    /// The size a label shows for a cell: the carried layout weight when present,
+    /// otherwise the legacy allocated-or-apparent rule. The weight is the node's
+    /// <c>LayoutSize</c> at layout time, so a known-zero sparse cell shows zero
+    /// instead of resurrecting its apparent size. Used by the actual label drawing
+    /// above; public so tests assert the production formatting without OCR.
+    /// Never negative; never faked as 1 byte.
+    /// </summary>
+    public static long EffectiveDisplaySize(in TweenedCell cell)
+        => cell.LayoutWeight ?? SizeFormat.DisplaySize(cell.LogicalSize, cell.PhysicalSize);
+
+    /// <summary>Weight-aware size for a layout cell, with the same legacy fallback.</summary>
+    public static long EffectiveDisplaySize(in LayoutCell cell)
+        => cell.LayoutWeight ?? SizeFormat.DisplaySize(cell.LogicalSize, cell.PhysicalSize);
+
+    /// <summary>Weight-aware size from raw parts, with the same legacy fallback.</summary>
+    public static long EffectiveDisplaySize(long logicalSize, long physicalSize, long? layoutWeight)
+        => layoutWeight ?? SizeFormat.DisplaySize(logicalSize, physicalSize);
+
+    /// <summary>Formatted label text for a frame cell, using the production rule.</summary>
+    public static string FormatCellSize(in TweenedCell cell)
+        => SizeFormat.FormatBytes(Math.Max(0, EffectiveDisplaySize(cell)));
+
+    /// <summary>Formatted label text for a layout cell, using the production rule.</summary>
+    public static string FormatCellSize(in LayoutCell cell)
+        => SizeFormat.FormatBytes(Math.Max(0, EffectiveDisplaySize(cell)));
 
     private static SKRect ToSkia(in RectF r) => new(r.Left, r.Top, r.Right, r.Bottom);
 

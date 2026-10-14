@@ -29,6 +29,17 @@ internal sealed class PortableScanBackend : IScanBackend
         MatchCasing = MatchCasing.PlatformDefault,
     };
 
+    /// <summary>
+    /// Native metadata reader (macOS lstat) for identity policy, or null. Tests pass a
+    /// scripted map; production passes the live binding on macOS and null elsewhere.
+    /// </summary>
+    private readonly IFileMetadataProvider? _metadata;
+
+    public PortableScanBackend(IFileMetadataProvider? metadataProvider = null)
+    {
+        _metadata = metadataProvider;
+    }
+
     public ScanBackend Id => ScanBackend.Portable;
 
     public bool TryRun(ScanRequest request, ScanCollector collector, out string? failureReason)
@@ -37,15 +48,28 @@ internal sealed class PortableScanBackend : IScanBackend
         failureReason = null;
 
         VerifyRoot(request.RootPath);
+        NativePolicy? policy = CreatePolicy(request, collector);
 
         DirectoryWorkQueue queue = new();
-        queue.Enqueue(new DirectoryInfo(ScanPath.Normalize(request.RootPath)), 0);
+        if (policy is not null)
+        {
+            // The root identity was claimed in CreatePolicy; the queued work carries
+            // it so the worker revalidates the path before opening it (a symlink
+            // swapped in between queue and dequeue must not be followed).
+            queue.Enqueue(
+                new DirectoryInfo(ScanPath.Normalize(request.RootPath)), 0,
+                policy.RootIdentity);
+        }
+        else
+        {
+            queue.Enqueue(new DirectoryInfo(ScanPath.Normalize(request.RootPath)), 0);
+        }
 
         Task[] workers = new Task[request.Options.MaxParallelism];
         for (int i = 0; i < workers.Length; i++)
         {
             workers[i] = Task.Factory.StartNew(
-                () => RunWorker(queue, request, collector),
+                () => RunWorker(queue, request, collector, policy),
                 CancellationToken.None,
                 TaskCreationOptions.LongRunning,
                 TaskScheduler.Default);
@@ -69,16 +93,101 @@ internal sealed class PortableScanBackend : IScanBackend
         }
 
         failure?.Throw();
+
+        // One bounded warning per exclusion kind, after every worker joined so the
+        // counts are final. Nothing per alias: a firmlinked volume would flood the
+        // budget with hundreds of thousands of identical notes.
+        policy?.Summarize(collector);
         return true;
     }
 
-    private static void RunWorker(DirectoryWorkQueue queue, ScanRequest request, ScanCollector collector)
+    /// <summary>
+    /// Native identity policy for one scan, or null for the exact legacy walk. Needs the
+    /// root's own device as the stay-on-filesystem basis and claims the root identity so
+    /// an alias looping back to it is recognised.
+    /// </summary>
+    /// <remarks>
+    /// Strict when requested: if the caller asked for deduplication or stay-on-filesystem
+    /// and no metadata reader exists, the scan fails with <see cref="NotSupportedException"/>
+    /// rather than silently counting twice; if the root's own metadata will not read, the
+    /// scan fails with <see cref="IOException"/> before any enumeration starts, so no
+    /// policy is falsely claimed and no overcount is produced. Callers that never asked
+    /// for identity policy (both flags off) keep the exact legacy walk. Per-entry
+    /// metadata failures during the walk stay diagnostic/incomplete (the entry is left
+    /// out, never re-read through a possibly-raced managed handle), but the root is the
+    /// one thing that must work.
+    /// </remarks>
+    private NativePolicy? CreatePolicy(ScanRequest request, ScanCollector collector)
+    {
+        bool dedupe = request.Options.DeduplicateFileSystemObjects;
+        bool stay = request.Options.StayOnFileSystem;
+
+        if (!dedupe && !stay)
+        {
+            return null;
+        }
+
+        if (_metadata is null)
+        {
+            throw new NotSupportedException(
+                "Native file identity is unavailable on this platform, so the requested " +
+                "deduplication/stay-on-filesystem policy cannot be honoured. Scan without " +
+                "DeduplicateFileSystemObjects and StayOnFileSystem for the legacy per-name walk.");
+        }
+
+        if (!_metadata.TryGetMetadata(ScanPath.Normalize(request.RootPath), out FileMetadata root))
+        {
+            throw new IOException(
+                $"Native file identity for the scan root '{request.RootPath}' could not be read, so the requested deduplication/stay-on-filesystem policy cannot be honoured. No enumeration was started.");
+        }
+
+        if (root.IsSymbolicLink)
+        {
+            throw new IOException($"The scan root '{request.RootPath}' is a link. Scan the directory it points to instead.");
+        }
+
+        if (!root.IsDirectory)
+        {
+            throw new IOException($"The scan root '{request.RootPath}' is not a directory.");
+        }
+
+        FileSystemIdentity rootIdentity = new(root.Device, root.Inode);
+        if (dedupe)
+        {
+            // Fresh collector per scan, so this always succeeds unless an explicit
+            // memory budget refused the identity reservation; the walk stops immediately
+            // on ShouldStop either way, so the return is not branched here.
+            collector.TryClaimDirectory(rootIdentity);
+        }
+
+        return new NativePolicy(_metadata, dedupe, stay, root.Device, rootIdentity);
+    }
+
+    /// <summary>Per-scan native policy: the reader, which checks run, and the root device.</summary>
+    private sealed class NativePolicy(
+        IFileMetadataProvider provider, bool deduplicate, bool stayOnFileSystem, long rootDevice,
+        FileSystemIdentity rootIdentity)
+    {
+        public IFileMetadataProvider Provider { get; } = provider;
+
+        public bool Deduplicate { get; } = deduplicate;
+
+        public bool StayOnFileSystem { get; } = stayOnFileSystem;
+
+        public long RootDevice { get; } = rootDevice;
+
+        public FileSystemIdentity RootIdentity { get; } = rootIdentity;
+
+        public void Summarize(ScanCollector collector) => collector.ReportDedupeSummary();
+    }
+
+    private static void RunWorker(DirectoryWorkQueue queue, ScanRequest request, ScanCollector collector, NativePolicy? policy)
     {
         while (queue.TryTake(collector, request.CancellationToken, out DirectoryWorkQueue.Work work))
         {
             try
             {
-                ScanDirectory(queue, work, request, collector);
+                ScanDirectory(queue, work, request, collector, policy);
             }
             catch
             {
@@ -99,7 +208,8 @@ internal sealed class PortableScanBackend : IScanBackend
         DirectoryWorkQueue queue,
         DirectoryWorkQueue.Work work,
         ScanRequest request,
-        ScanCollector collector)
+        ScanCollector collector,
+        NativePolicy? policy)
     {
         CancellationToken cancellationToken = request.CancellationToken;
         ScanOptions options = request.Options;
@@ -113,6 +223,15 @@ internal sealed class PortableScanBackend : IScanBackend
         }
 
         cancellationToken.ThrowIfCancellationRequested();
+
+        if (policy is not null && !RevalidateQueuedDirectory(work, policy, collector))
+        {
+            // The path changed between queue and dequeue (symlink swapped in, kind
+            // changed, identity moved, device moved, or unreadable): refused without
+            // following anything. The folder placeholder added at the parent stays as
+            // an empty folder; the diagnostic or bounded summary says why.
+            return;
+        }
 
         using IEnumerator<FileSystemInfo> entries = Enumerate(work.Directory, collector, out bool failed);
         if (failed)
@@ -155,6 +274,18 @@ internal sealed class PortableScanBackend : IScanBackend
             // A progress callback is caller code: it may cancel, and an exception thrown
             // by one must not be mistaken for an unreadable directory.
             cancellationToken.ThrowIfCancellationRequested();
+
+            if (policy is not null)
+            {
+                // Native identity walk: one lstat answers kind, identity and both
+                // sizes, so nothing here follows a link or opens a file.
+                if (!ScanEntryNative(queue, work, request, collector, policy, entry, prefix))
+                {
+                    return;
+                }
+
+                continue;
+            }
 
             FileAttributes attributes;
             try
@@ -220,6 +351,254 @@ internal sealed class PortableScanBackend : IScanBackend
 
             queue.Enqueue((DirectoryInfo)entry, work.Depth + 1);
         }
+    }
+
+    /// <summary>
+    /// Re-reads no-follow native metadata for a queued directory before opening it.
+    /// Directory enumeration is an observation, not an atomic snapshot, but the obvious
+    /// queued symlink replacement must not be followed: a path that has become a link
+    /// or non-directory, changed identity or device, or will not read is refused. The
+    /// caller keeps the already-recorded empty folder placeholder and reports the
+    /// reason; the replacement target is never enumerated.
+    /// </summary>
+    /// <returns>True when the directory may be enumerated; false when it was refused.</returns>
+    private static bool RevalidateQueuedDirectory(
+        DirectoryWorkQueue.Work work,
+        NativePolicy policy,
+        ScanCollector collector)
+    {
+        if (!policy.Provider.TryGetMetadata(work.Directory.FullName, out FileMetadata current))
+        {
+            collector.AddDiagnostic(
+                work.Directory.FullName,
+                "This directory could not be re-read before enumeration, so its contents were left out.");
+            return false;
+        }
+
+        if (current.IsSymbolicLink)
+        {
+            collector.NoteSkippedLink(work.Directory.FullName);
+            return false;
+        }
+
+        if (!current.IsDirectory)
+        {
+            collector.AddDiagnostic(
+                work.Directory.FullName,
+                "This entry changed kind while it was being scanned, so its contents were left out.");
+            return false;
+        }
+
+        if (policy.StayOnFileSystem && current.Device != policy.RootDevice)
+        {
+            collector.NoteCrossDeviceSkip();
+            return false;
+        }
+
+        if (policy.Deduplicate && work.ExpectedIdentity.HasValue)
+        {
+            FileSystemIdentity expected = work.ExpectedIdentity.Value;
+            if (current.Device != expected.Device || current.Inode != expected.Inode)
+            {
+                collector.AddDiagnostic(
+                    work.Directory.FullName,
+                    "This directory changed while it was being scanned, so its contents were left out.");
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// One entry through native metadata. False means the shared budget is spent and the
+    /// walk must stop; true means the loop continues with the next entry. Never follows a
+    /// link and never opens a file: kind, identity and both sizes come from one lstat,
+    /// and an entry whose metadata will not read is reported and left out rather than
+    /// re-read through a possibly-raced managed handle.
+    /// </summary>
+    private static bool ScanEntryNative(
+        DirectoryWorkQueue queue,
+        DirectoryWorkQueue.Work work,
+        ScanRequest request,
+        ScanCollector collector,
+        NativePolicy policy,
+        FileSystemInfo entry,
+        string prefix)
+    {
+        ScanOptions options = request.Options;
+
+        if (options.SkipAttributes != FileAttributes.None)
+        {
+            FileAttributes attributes;
+            try
+            {
+                attributes = entry.Attributes;
+            }
+            catch (Exception exception) when (ScanFailure.IsRecoverable(exception))
+            {
+                collector.AddDiagnostic(entry.FullName, ScanFailure.Describe(exception));
+                return true;
+            }
+
+            if ((attributes & options.SkipAttributes) != 0)
+            {
+                return true;
+            }
+        }
+
+        if (!policy.Provider.TryGetMetadata(entry.FullName, out FileMetadata meta))
+        {
+            collector.AddDiagnostic(entry.FullName, "Metadata for this entry could not be read, so it was left out.");
+            return true;
+        }
+
+        string relative = ScanPath.Join(prefix, entry.Name);
+
+        if (meta.IsSymbolicLink)
+        {
+            // Following a link means reading - and allocating - for something that is
+            // not part of this tree. The entry keeps its name and reports zero, which
+            // is what a link is. The kind comes from managed attributes, which never
+            // follow to a target here; when even that will not read, the zero entry
+            // is recorded as a file.
+            bool linkIsDirectory = false;
+            try
+            {
+                linkIsDirectory = (entry.Attributes & FileAttributes.Directory) != 0;
+            }
+            catch (Exception exception) when (ScanFailure.IsRecoverable(exception))
+            {
+            }
+
+            collector.NoteSkippedLink(entry.FullName);
+            if (!collector.TryAdd(
+                    relative,
+                    linkIsDirectory ? NodeKind.Folder : NodeKind.File,
+                    0, 0, null))
+            {
+                queue.Stop();
+                return false;
+            }
+
+            return true;
+        }
+
+        if (meta.IsDirectory)
+        {
+            FileSystemIdentity identity = new(meta.Device, meta.Inode);
+
+            if (!collector.TryAdd(relative, NodeKind.Folder, 0, 0, meta.ModificationTime))
+            {
+                queue.Stop();
+                return false;
+            }
+
+            if (policy.StayOnFileSystem && meta.Device != policy.RootDevice)
+            {
+                collector.NoteCrossDeviceSkip();
+                return true;
+            }
+
+            if (policy.Deduplicate && !collector.TryClaimDirectory(identity))
+            {
+                // False is either a firmlinked alias or an explicit-budget refusal to
+                // retain another identity. Duplicates stay silent apart from the bounded
+                // summary; a spent budget stops the walk at the next ShouldStop, and an
+                // already-stopped walk stops now rather than queueing more work.
+                if (collector.ShouldStop())
+                {
+                    queue.Stop();
+                    return false;
+                }
+
+                collector.NoteDuplicateDirectory();
+                return true;
+            }
+
+            if (work.Depth + 1 > options.MaxDepth)
+            {
+                collector.MarkIncomplete($"Stopped descending at depth {work.Depth}, the configured maximum.");
+                return true;
+            }
+
+            if (entry is DirectoryInfo subdirectory)
+            {
+                queue.Enqueue(subdirectory, work.Depth + 1, policy.Deduplicate ? identity : null);
+            }
+            else
+            {
+                // The object changed kind between the listing and the metadata read.
+                // It was recorded as a folder; its contents are not walked on a guess.
+                collector.AddDiagnostic(entry.FullName, "This entry changed kind while it was being scanned, so its contents were left out.");
+            }
+
+            return true;
+        }
+
+        if (meta.IsRegularFile)
+        {
+            // Stay-on-filesystem applies to files as well as directories: a regular file
+            // reporting another device must not charge the root volume's ledger.
+            // Links and specials already contribute zero, so
+            // only regular files need this gate before their bytes are accepted.
+            if (policy.StayOnFileSystem && meta.Device != policy.RootDevice)
+            {
+                collector.NoteCrossDeviceSkip();
+                if (!collector.TryAdd(relative, NodeKind.File, 0, 0, meta.ModificationTime))
+                {
+                    queue.Stop();
+                    return false;
+                }
+
+                return true;
+            }
+
+            long logical = meta.Size < 0 ? 0 : meta.Size;
+
+            // A known allocation - including a known zero for a fully sparse file, which
+            // must weigh zero rather than fall back to the apparent size. With
+            // QueryAllocatedSize off the scan is intentionally logical, so no weight is
+            // recorded and the legacy fallback applies.
+            long physical;
+            long? weight;
+            if (options.QueryAllocatedSize)
+            {
+                physical = meta.AllocatedBytes;
+                weight = physical;
+            }
+            else
+            {
+                physical = 0;
+                weight = null;
+            }
+
+            FileSystemIdentity? identity = policy.Deduplicate
+                ? new FileSystemIdentity(meta.Device, meta.Inode)
+                : null;
+
+            if (!collector.TryAdd(
+                    relative, NodeKind.File, logical, physical, meta.ModificationTime,
+                    layoutWeight: weight, fileIdentity: identity))
+            {
+                queue.Stop();
+                return false;
+            }
+
+            return true;
+        }
+
+        // Sockets, fifos, device nodes and anything else that is neither file, folder
+        // nor link: no contents exist to read, and none are. The name stays visible as
+        // a zero entry; the count rides the bounded summary, not a per-entry note.
+        collector.NoteSpecialFile();
+        if (!collector.TryAdd(relative, NodeKind.File, 0, 0, meta.ModificationTime))
+        {
+            queue.Stop();
+            return false;
+        }
+
+        return true;
     }
 
     /// <summary>

@@ -1,0 +1,10 @@
+<Project>
+  <!-- Scope SDK selection to the AppKit host; portable projects have no platform version. -->
+  <PropertyGroup Condition="'$(TreemapMacOSPlatformVersion)' != ''">
+    <TargetPlatformVersion>$(TreemapMacOSPlatformVersion)</TargetPlatformVersion>
+  </PropertyGroup>
+  <!-- Explicit opt-in for an installed preview of Apple's bindings, when needed locally. -->
+  <PropertyGroup Condition="'$(TreemapMacOSPreviewDiagnostic)' != ''">
+    <NoWarn>$(NoWarn);$(TreemapMacOSPreviewDiagnostic)</NoWarn>
+  </PropertyGroup>
+</Project>

@@ -44,6 +44,15 @@ internal static class ScanMemoryBudget
         return EstimateFile(path.Length);
     }
 
+    /// <summary>
+    /// Retained cost of one native identity set entry (device plus inode plus hash-set
+    /// entry overhead and slack). Charged when identity policy runs: one per first-seen
+    /// file object and one per claimed directory. Duplicates never grow the sets and
+    /// never pay this again. Approximate like every other estimate here; the point is
+    /// that a 6M-file walk's identity tables are not invisible to an explicit budget.
+    /// </summary>
+    public static long EstimateIdentity() => 64;
+
     public static long EstimateDiagnostic(string path, string message)
         => 256L + (2L * path.Length) + (2L * message.Length);
 

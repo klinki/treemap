@@ -58,6 +58,25 @@ internal sealed class ScanCollector
     private long _physicalBytes;
     private long _representedBytes;
     private long _hardLinkedFiles;
+
+    /// <summary>
+    /// Native identities already accounted for in this scan. Files contribute once no
+    /// matter how many names or firmlinked spellings reach them; directories are
+    /// enumerated once. Thread-safe through <see cref="_gate"/>, which every claim
+    /// holds, so two workers racing the same hard-linked file cannot both charge it.
+    /// Fresh per collector (one collector per scan) and dropped by <see cref="Reset"/>,
+    /// so no scan suppresses the next one.
+    /// </summary>
+    private readonly HashSet<FileSystemIdentity> _seenFileIdentities = new();
+    private readonly HashSet<FileSystemIdentity> _seenDirectoryIdentities = new();
+
+    /// <summary>Alias names whose bytes were already counted under another name.</summary>
+    private long _dedupedAliases;
+    private long _duplicateDirectories;
+    private long _crossDeviceSkips;
+    private long _specialFiles;
+    private long _skippedLinks;
+    private string? _firstSkippedLinkPath;
     private long _suppressedDiagnostics;
     private long _budgetUsed;
     private long _estimatedMemoryBytes;
@@ -181,10 +200,13 @@ internal sealed class ScanCollector
     }
 
     /// <summary>
-    /// Sum of the per-file layout weights: the allocated size where it is known and
-    /// positive, otherwise the apparent size. This is what the treemap actually draws
-    /// for each file (see <see cref="TreemapNode.LayoutSize"/>), so it is the basis the
-    /// unaccounted-space residual is measured against.
+    /// Sum of the per-file layout weights: the explicit known allocation where one was
+    /// recorded (including a known zero for fully sparse files), otherwise the allocated
+    /// size where it is known and positive, otherwise the apparent size. This is what the
+    /// treemap actually draws for each file (see <see cref="TreemapNode.LayoutSize"/>),
+    /// so it is the basis the unaccounted-space residual is measured against.
+    /// Identity-deduped aliases contribute zero here: their bytes are already counted
+    /// under the first name.
     /// </summary>
     public long RepresentedBytes
     {
@@ -204,6 +226,141 @@ internal sealed class ScanCollector
             lock (_gate)
             {
                 return _hardLinkedFiles;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Alias names deduplicated by native identity in this scan: visible zero-weight
+    /// placeholders whose bytes were counted once under the first name. A subset of
+    /// <see cref="HardLinkedFileCount"/>; the NTFS per-name extras are counted there
+    /// but not here.
+    /// </summary>
+    public long DedupedAliasCount
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _dedupedAliases;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Claims a directory identity for enumeration. True for the first path that reaches
+    /// an object; a firmlinked alias arriving later gets false and must not be walked
+    /// again. Gate-held, so the claim and the enumeration decision are atomic across
+    /// workers. The first claim also reserves <see cref="ScanMemoryBudget.EstimateIdentity"/>
+    /// bytes: identity tables are retained for the whole scan and must not be invisible
+    /// to an explicit budget. A duplicate never grows the set and never pays again; a
+    /// memory-limit refusal returns false like a duplicate, so callers that need to tell
+    /// the two apart must check <see cref="ShouldStop"/> after a false (the walk stops
+    /// either way once the budget is gone).
+    /// </summary>
+    public bool TryClaimDirectory(FileSystemIdentity identity)
+    {
+        lock (_gate)
+        {
+            if (_seenDirectoryIdentities.Contains(identity))
+            {
+                return false;
+            }
+
+            if (!ReserveMemoryLocked(ScanMemoryBudget.EstimateIdentity()))
+            {
+                return false;
+            }
+
+            return _seenDirectoryIdentities.Add(identity);
+        }
+    }
+
+    /// <summary>Records that an already-visited directory was met again under another path.</summary>
+    public void NoteDuplicateDirectory()
+    {
+        lock (_gate)
+        {
+            _duplicateDirectories++;
+        }
+    }
+
+    /// <summary>Records that an entry outside the root filesystem was left out.</summary>
+    public void NoteCrossDeviceSkip()
+    {
+        lock (_gate)
+        {
+            _crossDeviceSkips++;
+        }
+    }
+
+    /// <summary>Records that a special file (socket, fifo, device node) contributed zero.</summary>
+    public void NoteSpecialFile()
+    {
+        lock (_gate)
+        {
+            _specialFiles++;
+        }
+    }
+
+    /// <summary>Counts skipped links without retaining a diagnostic for every name.</summary>
+    public void NoteSkippedLink(string path)
+    {
+        lock (_gate)
+        {
+            _skippedLinks++;
+            _firstSkippedLinkPath ??= path;
+        }
+    }
+
+    /// <summary>
+    /// One bounded warning per exclusion kind, so intentional policy stays visible without
+    /// one diagnostic per alias. Called once by the portable backend after its workers
+    /// join, and only when identity policy ran; a zero count in every category adds
+    /// nothing.
+    /// </summary>
+    public void ReportDedupeSummary()
+    {
+        lock (_gate)
+        {
+            if (_skippedLinks > 0)
+            {
+                AddDiagnosticLocked(
+                    _firstSkippedLinkPath ?? string.Empty,
+                    $"{_skippedLinks:N0} links recorded but not followed; the entries contribute no bytes.",
+                    ScanDiagnosticSeverity.Warning);
+            }
+
+            if (_dedupedAliases > 0)
+            {
+                AddDiagnosticLocked(
+                    string.Empty,
+                    $"{_dedupedAliases:N0} file name(s) share content already counted under another name; their bytes are counted once.",
+                    ScanDiagnosticSeverity.Warning);
+            }
+
+            if (_duplicateDirectories > 0)
+            {
+                AddDiagnosticLocked(
+                    string.Empty,
+                    $"{_duplicateDirectories:N0} director(ies) were already visited under another path and were not walked again.",
+                    ScanDiagnosticSeverity.Warning);
+            }
+
+            if (_crossDeviceSkips > 0)
+            {
+                AddDiagnosticLocked(
+                    string.Empty,
+                    $"{_crossDeviceSkips:N0} entr(ies) on other filesystems were left out of this scan.",
+                    ScanDiagnosticSeverity.Warning);
+            }
+
+            if (_specialFiles > 0)
+            {
+                AddDiagnosticLocked(
+                    string.Empty,
+                    $"{_specialFiles:N0} special file(s) (sockets, devices and similar) contribute no bytes.",
+                    ScanDiagnosticSeverity.Warning);
             }
         }
     }
@@ -295,6 +452,7 @@ internal sealed class ScanCollector
 
         long entries;
         long logical;
+        long represented;
         ScanBackend? activeBackend;
         ScanBackend? fallbackFrom;
         string? fallbackReason;
@@ -319,6 +477,7 @@ internal sealed class ScanCollector
             _nextReportAt = now + (long)_options.ProgressInterval.TotalMilliseconds;
             entries = _ids is null ? _entries.Count : checked((int)Math.Min(int.MaxValue, _files + _directories));
             logical = _logicalBytes;
+            represented = _representedBytes;
             activeBackend = _activeBackend;
             fallbackFrom = _fallbackFrom;
             fallbackReason = _fallbackReason;
@@ -346,6 +505,7 @@ internal sealed class ScanCollector
             MftBytesScanned = scanned,
             MftTotalBytes = total,
             EstimatedRemainingTime = remaining,
+            RepresentedBytesScanned = represented,
         };
 
         progress.Report(tick);
@@ -435,6 +595,86 @@ internal sealed class ScanCollector
     }
 
     /// <summary>
+    /// Legacy flat-list append for unattached collectors. Byte-for-byte the old behaviour:
+    /// one shared-budget unit plus the legacy path estimate per emission, duplicates kept,
+    /// except that a supplied file identity deduplicates by object and an explicit weight
+    /// sets the represented basis. A first-seen identity also reserves
+    /// <see cref="ScanMemoryBudget.EstimateIdentity"/> bytes alongside the entry; a
+    /// duplicate alias never grows the set and never pays that again, and a rejected
+    /// entry never retains an identity it did not pay for (the set add happens only
+    /// after the budget claim succeeds, under the same gate).
+    /// </summary>
+    private bool TryAddLegacy(
+        string relativePath,
+        NodeKind kind,
+        long logicalSize,
+        long physicalSize,
+        DateTimeOffset? lastWriteTime,
+        bool isExtraHardLinkEntry,
+        long? layoutWeight,
+        FileSystemIdentity? fileIdentity)
+    {
+        lock (_gate)
+        {
+            bool isNewIdentity = fileIdentity.HasValue && !_seenFileIdentities.Contains(fileIdentity.Value);
+            long cost = ScanMemoryBudget.EstimateEntry(relativePath);
+            if (kind == NodeKind.Folder)
+            {
+                // Portable discovery retains absolute paths for queued folders.
+                cost += 2L * _rootPathLength;
+            }
+
+            if (isNewIdentity)
+            {
+                cost += ScanMemoryBudget.EstimateIdentity();
+            }
+
+            if (!ClaimLocked(cost))
+            {
+                return false;
+            }
+
+            if (kind == NodeKind.Folder)
+            {
+                _entries.Add(new ScanEntry(relativePath, kind, logicalSize, physicalSize, lastWriteTime));
+                _directories++;
+                return true;
+            }
+
+            if (fileIdentity.HasValue && !isNewIdentity)
+            {
+                // Same object under another name: the alias stays visible as a
+                // zero-weight placeholder, but its bytes are already counted. No set
+                // growth, no identity charge: Contains already proved membership.
+                _entries.Add(new ScanEntry(relativePath, kind, 0, 0, lastWriteTime, 0));
+                _files++;
+                _hardLinkedFiles++;
+                _dedupedAliases++;
+                return true;
+            }
+
+            if (isNewIdentity)
+            {
+                _seenFileIdentities.Add(fileIdentity!.Value);
+            }
+
+            _entries.Add(new ScanEntry(relativePath, kind, logicalSize, physicalSize, lastWriteTime, layoutWeight));
+
+            _files++;
+            _logicalBytes = SaturatingAdd(_logicalBytes, logicalSize);
+            _physicalBytes = SaturatingAdd(_physicalBytes, physicalSize);
+            _representedBytes = SaturatingAdd(_representedBytes, WeightOf(logicalSize, physicalSize, layoutWeight));
+
+            if (isExtraHardLinkEntry)
+            {
+                _hardLinkedFiles++;
+            }
+
+            return true;
+        }
+    }
+
+    /// <summary>
     /// Records one entry. Returns false once the budget is spent, which tells a backend to
     /// stop walking rather than keep paying for entries nobody will see.
     /// </summary>
@@ -446,61 +686,30 @@ internal sealed class ScanCollector
     /// True for the second and later names a hard-linked file appears under, so
     /// <see cref="HardLinkedFileCount"/> is the number of extra nodes rather than of files.
     /// </remarks>
-    /// <summary>
-    /// Legacy flat-list append for unattached collectors. Byte-for-byte the old behaviour:
-    /// one shared-budget unit plus the legacy path estimate per emission, duplicates kept.
-    /// </summary>
-    private bool TryAddLegacy(
-        string relativePath,
-        NodeKind kind,
-        long logicalSize,
-        long physicalSize,
-        DateTimeOffset? lastWriteTime,
-        bool isExtraHardLinkEntry)
-    {
-        lock (_gate)
-        {
-            long cost = ScanMemoryBudget.EstimateEntry(relativePath);
-            if (kind == NodeKind.Folder)
-            {
-                // Portable discovery retains absolute paths for queued folders.
-                cost += 2L * _rootPathLength;
-            }
-
-            if (!ClaimLocked(cost))
-            {
-                return false;
-            }
-
-            _entries.Add(new ScanEntry(relativePath, kind, logicalSize, physicalSize, lastWriteTime));
-
-            if (kind == NodeKind.Folder)
-            {
-                _directories++;
-                return true;
-            }
-
-            _files++;
-            _logicalBytes = SaturatingAdd(_logicalBytes, logicalSize);
-            _physicalBytes = SaturatingAdd(_physicalBytes, physicalSize);
-            _representedBytes = SaturatingAdd(_representedBytes, physicalSize > 0 ? physicalSize : logicalSize);
-
-            if (isExtraHardLinkEntry)
-            {
-                _hardLinkedFiles++;
-            }
-
-            return true;
-        }
-    }
-
+    /// <param name="relativePath">Entry path below the scan root.</param>
+    /// <param name="kind">File or folder.</param>
+    /// <param name="logicalSize">Apparent bytes.</param>
+    /// <param name="physicalSize">Allocated bytes, or zero when unavailable.</param>
+    /// <param name="lastWriteTime">Observed modification time.</param>
+    /// <param name="isExtraHardLinkEntry">Whether this is an additional hard-linked name.</param>
+    /// <param name="layoutWeight">
+    /// Explicit layout weight for a file (a known allocation, possibly zero), or null for
+    /// the legacy allocated-or-apparent rule. Folders always weigh their children.
+    /// </param>
+    /// <param name="fileIdentity">
+    /// Native identity of a file, or null. When one is supplied, the second and later
+    /// names of the same object become visible zero-weight aliases instead of charging
+    /// the bytes again; without one, every emission counts exactly as before.
+    /// </param>
     public bool TryAdd(
         string relativePath,
         NodeKind kind,
         long logicalSize,
         long physicalSize,
         DateTimeOffset? lastWriteTime,
-        bool isExtraHardLinkEntry = false)
+        bool isExtraHardLinkEntry = false,
+        long? layoutWeight = null,
+        FileSystemIdentity? fileIdentity = null)
     {
         ArgumentNullException.ThrowIfNull(relativePath);
 
@@ -510,7 +719,7 @@ internal sealed class ScanCollector
         // The attach happens-before any backend task starts, so this lock-free read is safe.
         if (_ids is null)
         {
-            return TryAddLegacy(relativePath, kind, logicalSize, physicalSize, lastWriteTime, isExtraHardLinkEntry);
+            return TryAddLegacy(relativePath, kind, logicalSize, physicalSize, lastWriteTime, isExtraHardLinkEntry, layoutWeight, fileIdentity);
         }
 
         string[] segments = ManagedScanTree.Split(relativePath);
@@ -531,6 +740,10 @@ internal sealed class ScanCollector
             // MaxEntries count matches the legacy flat list, but no new folder bytes.
             // Folder entries also carry transient absolute-path workspace while the
             // portable queue holds them; duplicates from scripted order have none.
+            // A first-seen file identity reserves one identity entry alongside the
+            // file; duplicates never grow the sets and never pay that again, and a
+            // rejected entry never retains an identity it did not pay for.
+            bool isNewIdentity = fileIdentity.HasValue && !_seenFileIdentities.Contains(fileIdentity.Value);
             long parentCost = 0;
             foreach (int missingLength in _tree.MissingFolderLengths(segments))
             {
@@ -548,6 +761,10 @@ internal sealed class ScanCollector
             else
             {
                 cost = parentCost + ScanMemoryBudget.EstimateFile(leafName.Length);
+                if (isNewIdentity)
+                {
+                    cost += ScanMemoryBudget.EstimateIdentity();
+                }
             }
 
             if (!ClaimLocked(cost))
@@ -566,16 +783,31 @@ internal sealed class ScanCollector
                 // mutable node and would resurrect them if a later folder entry flips the
                 // leaf kind, while this tree drops blocked descendants permanently. No
                 // reconciliation: the counters below preserve legacy per-emission counts,
-                // but the tree never nests under a file.
+                // but the tree never nests under a file. Identity still dedupes: a
+                // duplicate object under a blocked path contributes nothing twice.
                 if (!leafIsFolder)
                 {
-                    _files++;
-                    _logicalBytes = SaturatingAdd(_logicalBytes, logicalSize);
-                    _physicalBytes = SaturatingAdd(_physicalBytes, physicalSize);
-                    _representedBytes = SaturatingAdd(_representedBytes, physicalSize > 0 ? physicalSize : logicalSize);
-                    if (isExtraHardLinkEntry)
+                    if (fileIdentity.HasValue && !isNewIdentity)
                     {
+                        _files++;
                         _hardLinkedFiles++;
+                        _dedupedAliases++;
+                    }
+                    else
+                    {
+                        if (isNewIdentity)
+                        {
+                            _seenFileIdentities.Add(fileIdentity!.Value);
+                        }
+
+                        _files++;
+                        _logicalBytes = SaturatingAdd(_logicalBytes, logicalSize);
+                        _physicalBytes = SaturatingAdd(_physicalBytes, physicalSize);
+                        _representedBytes = SaturatingAdd(_representedBytes, WeightOf(logicalSize, physicalSize, layoutWeight));
+                        if (isExtraHardLinkEntry)
+                        {
+                            _hardLinkedFiles++;
+                        }
                     }
                 }
                 else
@@ -593,11 +825,31 @@ internal sealed class ScanCollector
                 return true;
             }
 
-            _tree.AddFile(parent, leafName, logicalSize, physicalSize, lastWriteTime, _ids);
+            if (fileIdentity.HasValue && !isNewIdentity)
+            {
+                // Same object under another name (hard link, or one file reached
+                // through two firmlinked spellings of its directory): the alias keeps
+                // its visible name as a zero-weight placeholder, while the bytes stay
+                // counted once under the first name. The map and the totals agree
+                // because both read the same node. Membership was proved before the
+                // budget claim, so no set growth and no identity charge happened.
+                _tree.AddFile(parent, leafName, 0, 0, lastWriteTime, _ids, layoutWeight: 0);
+                _files++;
+                _hardLinkedFiles++;
+                _dedupedAliases++;
+                return true;
+            }
+
+            if (isNewIdentity)
+            {
+                _seenFileIdentities.Add(fileIdentity!.Value);
+            }
+
+            _tree.AddFile(parent, leafName, logicalSize, physicalSize, lastWriteTime, _ids, layoutWeight);
             _files++;
             _logicalBytes = SaturatingAdd(_logicalBytes, logicalSize);
             _physicalBytes = SaturatingAdd(_physicalBytes, physicalSize);
-            _representedBytes = SaturatingAdd(_representedBytes, physicalSize > 0 ? physicalSize : logicalSize);
+            _representedBytes = SaturatingAdd(_representedBytes, WeightOf(logicalSize, physicalSize, layoutWeight));
 
             if (isExtraHardLinkEntry)
             {
@@ -787,6 +1039,7 @@ internal sealed class ScanCollector
             ActiveBackend = activeBackend,
             FallbackFrom = fallbackFrom,
             FallbackReason = fallbackReason,
+            RepresentedBytesScanned = represented,
         };
 
         progress.Report(tick);
@@ -886,12 +1139,20 @@ internal sealed class ScanCollector
             _entries.TrimExcess();
             _diagnostics.Clear();
             _diagnostics.TrimExcess();
+            _seenFileIdentities.Clear();
+            _seenDirectoryIdentities.Clear();
             _files = 0;
             _directories = 0;
             _logicalBytes = 0;
             _physicalBytes = 0;
             _representedBytes = 0;
             _hardLinkedFiles = 0;
+            _dedupedAliases = 0;
+            _duplicateDirectories = 0;
+            _crossDeviceSkips = 0;
+            _specialFiles = 0;
+            _skippedLinks = 0;
+            _firstSkippedLinkPath = null;
             _suppressedDiagnostics = 0;
             _budgetUsed = 0;
             _estimatedMemoryBytes = 0;
@@ -976,4 +1237,14 @@ internal sealed class ScanCollector
         long add = value > 0 ? value : 0;
         return running > long.MaxValue - add ? long.MaxValue : running + add;
     }
+
+    /// <summary>
+    /// One file's contribution to the layout: the explicit known allocation where one
+    /// was recorded (clamped nonnegative, so a known zero weighs zero instead of
+    /// falling back to the apparent size), otherwise the legacy allocated-or-apparent rule.
+    /// </summary>
+    private static long WeightOf(long logicalSize, long physicalSize, long? layoutWeight)
+        => layoutWeight.HasValue
+            ? Math.Max(0, layoutWeight.Value)
+            : (physicalSize > 0 ? physicalSize : logicalSize);
 }

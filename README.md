@@ -3,17 +3,173 @@
 Disk-usage treemap with squarified layout, SkiaSharp rendering, hit-testing,
 animation, and immutable snapshot publication. `Treemap.Scanner` scans real
 directories through portable .NET enumeration or a read-only Windows NTFS MFT
-backend. The desktop host uses WinForms; the scanner library targets portable .NET 10.
+backend. Windows uses WinForms; macOS uses native AppKit controls through the
+.NET for macOS bindings. Both hosts share the portable .NET 10 scanner, layout,
+navigation, and SkiaSharp renderer.
 
 This project is heavily inspired by [SpaceSniffer](https://www.uderzo.it/main_products/space_sniffer/).
 
-## Prerequisites
+## macOS
+
+The Mac host targets macOS 14 or later. It uses native windows, menus, rounded
+buttons, text fields, switches, progress indicators, and the folder picker. Scan
+and navigation buttons share one row below the filters. The green window button enters
+full screen; Option-click zooms to the available screen area. The treemap
+is a custom AppKit view rendered with SkiaSharp 4 through a software bitmap and
+CoreGraphics. Scan a folder by entering a path and pressing Enter, or choose one
+with Browse and click Scan. Launching without a path leaves the app idle.
+Starting a scan resets detail to level 1 and clears temporary expansion. Detail
+buttons and single-click expansion stay disabled until the scan finishes, is
+cancelled, or fails. Hover, zoom, pan, and navigation remain available.
+
+Install .NET SDK 10.0.401 (selected by `global.json`), the `macos` workload,
+and the Xcode version required by that workload. See Microsoft's
+[.NET for Apple releases](https://github.com/dotnet/macios/releases) for matching
+SDK and Xcode versions. The Windows solution remains separate, so Windows builds
+do not require the Mac workload.
+
+```sh
+dotnet workload install macos
+dotnet build Treemap.macOS.slnx -c Release -m:1 --disable-build-servers \
+  -p:UseSharedCompilation=false -p:BuildInParallel=false
+dotnet test Treemap.macOS.slnx -c Release --no-build
+
+open src/Treemap.Host.macOS/bin/Release/net10.0-macos/TreemapMacOS.app
+# Or launch with an explicit folder:
+open src/Treemap.Host.macOS/bin/Release/net10.0-macos/TreemapMacOS.app \
+  --args "$HOME/Downloads"
+```
+
+Release builds produce a universal app. For a single architecture, build the
+host project with `-p:RuntimeIdentifier=osx-arm64` or `osx-x64`; its app is then
+under that runtime's output directory. The development bundle has not been
+notarized for distribution.
+
+When switching between universal and single-architecture builds, start with
+clean host output. Mixed incremental bundles can fail while merging the native
+Skia library; a clean universal rebuild resolved this during verification.
+
+The Mac scanner uses portable enumeration with native no-follow metadata. It
+counts each device/inode once, skips repeated firmlinked directories, retains
+hard-link aliases with zero contribution, and excludes mounts on other devices.
+An external volume selected directly uses its own device as the boundary.
+The map uses allocated blocks, including a genuine zero for fully sparse files;
+apparent file lengths are reported separately and can exceed disk capacity.
+Per-file allocated totals can still count APFS shared extents more than once;
+they are not exclusive container usage. See Apple's
+[APFS explanation](https://developer.apple.com/documentation/foundation/about-apple-file-system).
+Selecting a mounted path other than `/` currently produces a folder map without
+synthetic free/unaccounted blocks.
+Filters and file counts are prepared on a background worker. Layout and drawing
+run on the main thread, so very large trees can still cause pauses.
+
+### Local Xcode 27 preview toolchain
+
+The verification machine has Xcode 27.0 and an installed .NET macOS preview SDK
+`27.0.10539-xcode27.0`. Its default workload is `26.5.10318`, which requires
+Xcode 26.6. With those exact installed packs, use the explicit preview opt-in:
+
+```sh
+dotnet build Treemap.macOS.slnx -c Release -m:1 --disable-build-servers \
+  -p:UseSharedCompilation=false -p:BuildInParallel=false \
+  -p:TreemapMacOSPlatformVersion=27.0 \
+  -p:TreemapMacOSPreviewDiagnostic=XCODE_27_0_PREVIEW
+```
+
+These properties apply only to the Mac host. They do not install the preview
+workload or bypass Xcode version checks. Prefer a matching stable workload and
+Xcode for normal development.
+
+### Initial macOS verification (2026-10-13)
+
+The universal Release bundle built with zero warnings and errors on macOS 27.0.1
+using the preview toolchain above. Its executable and Skia library contain arm64
+and x86_64 slices; local code-signature verification passed. Only arm64 was run.
+All 638 runnable Core, scanner, Skia, and Mac coordination tests passed;
+15 scanner tests were skipped for platform requirements. The Mac coordination
+tests exercise the production AppKit-free scan and filter sources, including
+queued dispatch, cancellation, stale results, latest-filter wins, and close.
+
+A real fixture scan rendered through the AppKit view and reported 8 files,
+5 folders, 4,861,952 logical bytes, 100%, and detail level 1. Native frame checks
+at widths 1100 and 740 (minimum window 740×520) confirmed usable map dimensions,
+flexible path input, and full-width status/filter summaries. Launching without
+arguments stayed idle. The synthetic `--self-check output.png` also passed layout,
+focus, filtering, and renderer checks; it does not exercise AppKit input.
+
+At that stage native UI automation returned `cgWindowNotFound`, so mouse, trackpad, menus,
+folder-picker interaction, and visual compositing of native buttons remain
+unverified. Native content captures omit some compositor effects. Large-tree
+Mac responsiveness and macOS 14 runtime compatibility have not been measured.
+The Windows solution also cross-compiled with zero warnings and errors using
+`EnableWindowsTargeting=true`; Windows runtime tests were not rerun on this Mac.
+Logs, native frame snapshots,
+and content captures are under `artifacts/verification/macos-host/` (git-ignored).
+
+### macOS regression corrections (2026-10-13)
+
+The native toolbar was replaced by regular rounded buttons below the filters.
+Native UI checks verified scan, filter Apply/Clear, progressive single-click
+expansion through Users → Library → nested, window zoom and restoration, and
+full screen. Nested expansion retains its ancestor path and leaves unrelated
+branches collapsed at the global detail level.
+
+A written-file/hard-link/symlink fixture reported 1,875,968 allocated bytes.
+A generated sparse file with a 3 TiB apparent length and zero allocated blocks
+left the map at 1.8 MB; filtering to that file rendered a 0 B map and separately
+reported its apparent length. The generated sparse file was removed before the
+real `/` retest. Native identity tests and scripted regressions cover repeated
+directories, hard links, mount boundaries, metadata failures, queued directory
+replacement, memory estimates, preview/final weights, and legacy Windows sizing.
+Skipped links are summarized without one diagnostic per link.
+
+The final universal macOS build and Windows cross-build passed with zero warnings
+and errors. All 710 runnable tests passed; 15 scanner tests were skipped for
+platform requirements. Native code-signature verification passed.
+
+A visible `/` scan finished in 261.6 seconds, retained 3,214,871 file names and
+674,015 folders, and reported 537.9 GB allocated versus 1.4 TB apparent. The map
+showed 926.4 GB capacity, 314.8 GB free and 73.6 GB unaccounted. The previous
+per-name/root-alias walk reported 2.9 TB apparent across 6,116,897 file names.
+Single-clicking the real `/Users/david/Library` then revealed its children while
+retaining the Users and david ancestor headers. The corrected scan remained
+explicitly incomplete because protected paths could
+not be read (200 retained unreadable diagnostics, 619 further problems). These
+figures reflect this live machine and its permissions, not an exact APFS exclusive
+storage measurement. No default memory cap was added.
+
+Logs and recorded observations are under
+`artifacts/verification/macos-accounting/` (git-ignored). macOS 14 and x86_64 runtime
+checks remain unverified; only arm64 ran here. APFS shared extents can still make
+per-file allocated totals differ from exclusive container usage.
+
+### Scan detail and single-click corrections (2026-10-14)
+
+Mac scans now reset to detail level 1 and hold it throughout live previews.
+More/Less and temporary expansion are ignored until the scan ends; successful
+completion, cancellation, and failure release the lock. Each single click adds
+one generation, retaining the ancestor path and the global depth of other branches.
+At default detail, Users reveals david; david reveals Library; Library reveals
+its immediate children.
+
+The universal Mac build and Windows cross-build passed with zero warnings and
+errors. All 719 runnable tests passed, with 15 scanner tests skipped for platform
+requirements. Checks cover successive one-level clicks, weighted cells, active
+previews, queued callbacks, cancellation, and failure. A native `/` scan started
+after raising detail, retained a one-level map through previews, and finished in
+246.7 seconds. More/Less stayed disabled during the scan; More worked afterward,
+and Less returned the finished map to default detail. Native coordinate clicks
+returned `noWindowsAvailable` during this review, so the new click behavior was
+verified through controller/layout tests. Evidence is under
+`artifacts/verification/macos-detail/` (git-ignored).
+
+## Windows prerequisites
 
 - Windows — the bounded runner enforces caps through kernel32 job objects.
 - PowerShell 5.1 or PowerShell 7+.
-- .NET 10 SDK.
+- .NET 10 SDK 10.0.401 (selected by `global.json`).
 
-## Bounded execution
+## Windows bounded execution
 
 `tools/Invoke-Bounded.ps1` runs one process under hard caps: **512 MiB per process,
 1 GiB per job, 120 s wall clock**. The process is assigned to the job while still
@@ -29,7 +185,7 @@ with `-DisableMemoryLimits`. This removes kernel memory caps and inherited .NET
 heap caps while keeping the deadline, process cleanup, and peak measurements.
 `-Visible` shows the app window. The wrapper's default capped mode is unchanged.
 
-## Restore
+## Restore the Windows solution
 
 Run once, and again after any package change. Bounded like everything else:
 
@@ -37,7 +193,7 @@ Run once, and again after any package change. Bounded like everything else:
 & ./tools/Invoke-Bounded.ps1 -Application dotnet -Arguments 'restore Treemap.slnx --disable-parallel -m:1'
 ```
 
-## Build and test the solution
+## Build and test the Windows solution
 
 `--no-restore` is safe because the restore above went through the same wrapper.
 `-m:1` serializes the MSBuild node graph; `--disable-build-servers`,
@@ -147,12 +303,15 @@ the named attributes; continuation data never adds to the file's size. Unsupport
 or inconsistent metadata falls back to portable scanning with a reason. See
 [Microsoft's MFT description](https://learn.microsoft.com/en-us/windows/win32/devnotes/master-file-table).
 
-Logical sizes count the unnamed file stream. Every visible hard-link name receives
-its own node and full size, so totals can count shared clusters repeatedly. The
-native backend reports extra hard-link entries; portable enumeration cannot identify
-them. Windows supplies allocated sizes when available; other platforms report zero
-with a warning. Treemap layout falls back to logical size when allocation is zero,
-including resident or fully sparse data. Whole-volume scans can include free and
+Logical sizes count the unnamed file stream. By default, every visible hard-link
+name receives its own node and full size, so totals can count shared clusters
+repeatedly. The native Windows backend reports extra hard-link entries. The macOS
+host enables native identity deduplication and allocated-block sizing; other
+portable callers keep per-name counting unless they opt into
+`DeduplicateFileSystemObjects`. Windows supplies allocated sizes when available;
+unsupported platforms report zero with a warning. Legacy layout falls back to
+logical size when allocation is zero. An explicit known allocation, including
+zero, overrides that fallback on macOS. Whole-volume scans can include free and
 unaccounted space even when the result is incomplete. Folder scans include neither.
 The scanner reads total volume capacity and total free space once per scan. The
 unaccounted block is the nonnegative difference between used volume bytes and the
@@ -172,9 +331,10 @@ The desktop reserves folder headers above their children and shows names and siz
 inside visible cells. Hover highlights the node and its ancestor headers. The
 tooltip shows the absolute path and logical or allocated size from the snapshot.
 
-- Single-click a folder to show two extra levels inside its current rectangle.
+- Single-click a folder to show one extra level inside its current rectangle.
   The displayed root stays in place. Selecting another node returns the previous
-  subtree to the global detail level.
+  subtree to the global detail level. Clicking a deeper folder keeps its ancestor
+  path open and reveals its immediate children at the default detail level.
 - Double-click a folder to focus its subtree. Back and Forward restore previous
   focus and camera positions. Up moves to the actual parent; Home returns to the
   scan root and fits the camera.
@@ -253,7 +413,7 @@ and Windows access-denied fallback. See the
 
 The native MFT path passed record fixtures and an elevated visible C: scan; see
 [attempt 005](docs/bugs/002-ntfs-scan-map-reset/fix-attempt-005.md).
-Linux/macOS runtime checks remain unverified.
+Linux runtime checks remain unverified. macOS evidence is recorded separately below.
 
 Before the scanner change, one BenchmarkDotNet 0.15.8 ShortRun measurement completed
 for `Layout10K`: mean

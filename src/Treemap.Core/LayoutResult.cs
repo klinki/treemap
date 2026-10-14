@@ -47,6 +47,20 @@ public sealed class LayoutOptions
     /// <summary>Extra depth levels granted to the temporary branch. 0 disables.</summary>
     public int TemporaryExtraDepth { get; init; } = 0;
 
+    /// <summary>
+    /// Precomputed ancestor path from the layout root (the controller's focus) to
+    /// <see cref="TemporaryExpandedNodeId"/>, inclusive on both ends.
+    /// Built by the controller from snapshot parent links in O(depth); the layout
+    /// never searches the tree. Null or empty disables path-aware expansion and
+    /// retains the legacy shallow single-id behavior (documented fallback for
+    /// direct <see cref="SquarifyLayout"/> callers that supply no path).
+    /// Ignored unless <see cref="TemporaryExpandedNodeId"/> and
+    /// <see cref="TemporaryExtraDepth"/> select a temporary branch.
+    /// The array is treated as immutable after assignment; the layout only reads
+    /// <c>path[depth]</c> for O(1) on-path checks and never retains it.
+    /// </summary>
+    public int[]? TemporaryExpandedAncestorIds { get; init; }
+
     public static LayoutOptions Default { get; } = new();
 
     /// <summary>Copies these options with selected overrides.</summary>
@@ -59,7 +73,8 @@ public sealed class LayoutOptions
         bool? showFreeSpace = null,
         bool? showUnknownSpace = null,
         int? temporaryExpandedNodeId = null,
-        int? temporaryExtraDepth = null)
+        int? temporaryExtraDepth = null,
+        int[]? temporaryExpandedAncestorIds = null)
         => new()
         {
             MinCellSize = minCellSize ?? MinCellSize,
@@ -71,6 +86,7 @@ public sealed class LayoutOptions
             ShowUnknownSpace = showUnknownSpace ?? ShowUnknownSpace,
             TemporaryExpandedNodeId = temporaryExpandedNodeId ?? TemporaryExpandedNodeId,
             TemporaryExtraDepth = temporaryExtraDepth ?? TemporaryExtraDepth,
+            TemporaryExpandedAncestorIds = temporaryExpandedAncestorIds ?? TemporaryExpandedAncestorIds,
         };
 
     /// <summary>
@@ -118,6 +134,16 @@ public readonly struct LayoutCell
 
     /// <summary>Allocated size in bytes, carried for labels and tooltips.</summary>
     public long PhysicalSize { get; init; }
+
+    /// <summary>
+    /// Actual layout weight in bytes (the node's <c>LayoutSize</c> at layout time).
+    /// Null means legacy: fall back to <c>SizeFormat.DisplaySize(Logical, Physical)</c>.
+    /// Null exists only for manually-constructed cells in older tests/callers;
+    /// <see cref="SquarifyLayout"/> always assigns the live weight, including an
+    /// explicit zero for a known-empty sparse subtree (which must not fall back to
+    /// the apparent size). Never negative; never faked as 1.
+    /// </summary>
+    public long? LayoutWeight { get; init; }
 }
 
 /// <summary>
@@ -141,6 +167,7 @@ public sealed class LayoutResult
         RectF[] headerBounds,
         long[] logicalSizes,
         long[] physicalSizes,
+        long?[] layoutWeights,
         Dictionary<int, int> index,
         int rootCell)
     {
@@ -155,6 +182,7 @@ public sealed class LayoutResult
         HeaderBounds = headerBounds;
         LogicalSizes = logicalSizes;
         PhysicalSizes = physicalSizes;
+        LayoutWeights = layoutWeights;
         _index = index;
         RootCell = rootCell;
     }
@@ -185,6 +213,15 @@ public sealed class LayoutResult
     /// <summary>Allocated size per cell, for labels and tooltips.</summary>
     public long[] PhysicalSizes { get; }
 
+    /// <summary>
+    /// Actual layout weight per cell, or null for legacy manually-built cells.
+    /// Parallel to <see cref="LogicalSizes"/>; <see cref="SquarifyLayout"/> always
+    /// fills it from the node's <c>LayoutSize</c> (explicit zero included).
+    /// Renderers use the weight when present and fall back to
+    /// <c>SizeFormat.DisplaySize</c> only when absent.
+    /// </summary>
+    public long?[] LayoutWeights { get; }
+
     /// <summary>Index of the root node's cell, or -1 for an empty layout.</summary>
     public int RootCell { get; }
 
@@ -193,7 +230,7 @@ public sealed class LayoutResult
     public bool IsEmpty => NodeIds.Length == 0;
 
     public static LayoutResult Empty { get; } = new(
-        [], [], [], [], [], [], [], [], [], [], [], new Dictionary<int, int>(), -1);
+        [], [], [], [], [], [], [], [], [], [], [], [], new Dictionary<int, int>(), -1);
 
     public LayoutCell GetCell(int i) => new()
     {
@@ -208,6 +245,7 @@ public sealed class LayoutResult
         HeaderBounds = HeaderBounds[i],
         LogicalSize = LogicalSizes[i],
         PhysicalSize = PhysicalSizes[i],
+        LayoutWeight = LayoutWeights[i],
     };
 
     public bool TryGetIndex(int nodeId, out int index) => _index.TryGetValue(nodeId, out index);
@@ -239,6 +277,7 @@ public sealed class LayoutResult
         RectF[] headerBounds = new RectF[n];
         long[] logicalSizes = new long[n];
         long[] physicalSizes = new long[n];
+        long?[] layoutWeights = new long?[n];
 
         Dictionary<int, int> index = new(n);
         for (int i = 0; i < n; i++)
@@ -255,12 +294,13 @@ public sealed class LayoutResult
             headerBounds[i] = c.HeaderBounds;
             logicalSizes[i] = c.LogicalSize;
             physicalSizes[i] = c.PhysicalSize;
+            layoutWeights[i] = c.LayoutWeight;
             index[c.NodeId] = i;
         }
 
         return new LayoutResult(
             nodeIds, bounds, depths, kinds, colorGroups, areaFractions, hasChildren,
-            parentIndices, headerBounds, logicalSizes, physicalSizes, index, rootCell);
+            parentIndices, headerBounds, logicalSizes, physicalSizes, layoutWeights, index, rootCell);
     }
 
     /// <summary>
