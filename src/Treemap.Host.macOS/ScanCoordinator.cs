@@ -200,7 +200,7 @@ public sealed class ScanCoordinator : IDisposable
                 SetStateLocked(new ScanUiState(
                     _currentState.BackendText,
                     _currentState.ProgressText,
-                    "Choose a folder or a volume to scan first.",
+                    ScanStatusText.ChooseRoot,
                     IsScanning: false,
                     PercentComplete: _currentState.PercentComplete));
                 return;
@@ -216,9 +216,9 @@ public sealed class ScanCoordinator : IDisposable
             _activeScanTask = completion.Task;
 
             SetStateLocked(new ScanUiState(
-                "Backend: choosing...",
+                ScanStatusText.ChoosingBackend,
                 string.Empty,
-                $"Scanning {path}",
+                ScanStatusText.Scanning(path),
                 IsScanning: true,
                 PercentComplete: null));
 
@@ -300,9 +300,9 @@ public sealed class ScanCoordinator : IDisposable
                 if (IsCurrent(generation))
                 {
                     SetState(new ScanUiState(
-                        "Backend: cancelled",
+                        ScanStatusText.CancelledBackend,
                         string.Empty,
-                        "Scan cancelled. The treemap still shows the previous scan.",
+                        ScanStatusText.Cancelled,
                         IsScanning: true,
                         PercentComplete: 0));
                 }
@@ -315,9 +315,9 @@ public sealed class ScanCoordinator : IDisposable
                 if (IsCurrent(generation))
                 {
                     SetState(new ScanUiState(
-                        "Backend: none",
+                        ScanStatusText.NoBackend,
                         string.Empty,
-                        "Scan failed: out of memory. Try a smaller folder.",
+                        ScanStatusText.OutOfMemory,
                         IsScanning: true,
                         PercentComplete: 0));
                 }
@@ -330,9 +330,9 @@ public sealed class ScanCoordinator : IDisposable
                 if (IsCurrent(generation))
                 {
                     SetState(new ScanUiState(
-                        "Backend: none",
+                        ScanStatusText.NoBackend,
                         string.Empty,
-                        $"Scan failed: {exception.Message}",
+                        ScanStatusText.Failed(exception),
                         IsScanning: true,
                         PercentComplete: 0));
                 }
@@ -375,12 +375,7 @@ public sealed class ScanCoordinator : IDisposable
                     done = completion;
                     if (ownsScan && !_disposed)
                     {
-                        SetStateLocked(new ScanUiState(
-                            _currentState.BackendText,
-                            _currentState.ProgressText,
-                            _currentState.StatusText,
-                            IsScanning: false,
-                            _currentState.PercentComplete));
+                        SetStateLocked(_currentState with { IsScanning = false });
                     }
                 }
 
@@ -427,10 +422,7 @@ public sealed class ScanCoordinator : IDisposable
         string backend = _currentState.BackendText;
         if (tick.ActiveBackend.HasValue)
         {
-            string active = DescribeBackend(tick.ActiveBackend.Value);
-            backend = tick.FallbackFrom.HasValue
-                ? $"Backend: {active} (fell back from {DescribeBackend(tick.FallbackFrom.Value)})"
-                : $"Backend: {active}";
+            backend = ScanStatusText.Backend(tick.ActiveBackend.Value, tick.FallbackFrom);
         }
 
         string status = _currentState.StatusText;
@@ -438,35 +430,18 @@ public sealed class ScanCoordinator : IDisposable
             && !string.Equals(_liveFallbackReason, tick.FallbackReason, StringComparison.Ordinal))
         {
             _liveFallbackReason = tick.FallbackReason;
-            status += $" Fell back: {tick.FallbackReason}";
+            status += ScanStatusText.FellBack(tick.FallbackReason);
         }
 
         // Determinate only while the scan reports a discovery estimate;
         // otherwise the host animates indeterminately for the whole active scan.
-        // ScanProgress.PercentComplete is a nullable 0..99 estimate until
-        // Finished reports 100; a non-finished tick claiming 100 is clamped
-        // back to 99 so the display never shows full before the accepted finish.
-        int? percent;
-        if (tick.PercentComplete.HasValue)
-        {
-            int clamped = Math.Clamp(tick.PercentComplete.Value, 0, 100);
-            if (tick.Phase != ScanPhase.Finished && clamped >= 100)
-            {
-                clamped = 99;
-            }
-
-            percent = clamped;
-        }
-        else
-        {
-            percent = null;
-        }
+        int? percent = ScanStatusText.DisplayPercent(tick);
 
         string progress = tick.RepresentedBytesScanned.HasValue
-            ? $"{DescribePhase(tick.Phase)} - {tick.EntriesScanned:N0} entries, " +
+            ? $"{ScanStatusText.DescribePhase(tick.Phase)} - {tick.EntriesScanned:N0} entries, " +
               $"{SizeFormat.FormatBytes(tick.RepresentedBytesScanned.Value)} allocated " +
               $"({SizeFormat.FormatBytes(tick.BytesScanned)} apparent)"
-            : $"{DescribePhase(tick.Phase)} - {tick.EntriesScanned:N0} entries, {SizeFormat.FormatBytes(tick.BytesScanned)} apparent";
+            : $"{ScanStatusText.DescribePhase(tick.Phase)} - {tick.EntriesScanned:N0} entries, {SizeFormat.FormatBytes(tick.BytesScanned)} apparent";
 
         SetState(new ScanUiState(
             backend,
@@ -488,63 +463,21 @@ public sealed class ScanCoordinator : IDisposable
     /// </summary>
     private void ShowResult(ScanResult result)
     {
-        string backend = result.FallbackFrom is { } abandoned
-            ? $"Backend: {DescribeBackend(result.Backend)} (fell back from {DescribeBackend(abandoned)})"
-            : $"Backend: {DescribeBackend(result.Backend)}";
-
-        int errors = 0;
-        int warnings = 0;
-        string? firstWarning = null;
-        foreach (ScanDiagnostic diagnostic in result.Diagnostics)
-        {
-            if (diagnostic.Severity == ScanDiagnosticSeverity.Error)
-            {
-                errors++;
-            }
-            else if (diagnostic.Severity == ScanDiagnosticSeverity.Warning)
-            {
-                warnings++;
-                firstWarning ??= diagnostic.Message;
-            }
-        }
-
         // An accepted finish owns the display at full, consistently with
         // ScanProgress.Finished: complete or incomplete, the scan ran to its
         // end. The incomplete warning and the residual unaccounted block stay
         // in the status line and the map. Only cancellation and failure reset
         // to zero, in their own handlers.
-        string status =
-            $"Finished in {result.Duration.TotalSeconds:F1}s - {result.FileCount:N0} files, " +
-            $"{result.DirectoryCount:N0} folders. " +
-            $"Allocated size {SizeFormat.FormatBytes(result.TotalPhysicalSize)}; " +
+        string sizes =
+            $". Allocated size {SizeFormat.FormatBytes(result.TotalPhysicalSize)}; " +
             $"Apparent size {SizeFormat.FormatBytes(result.TotalLogicalSize)} (allocated sum counts shared extents per file).";
 
-        if (!string.IsNullOrEmpty(result.FallbackReason))
-        {
-            status += $" Fell back: {result.FallbackReason}";
-        }
-
-        if (errors > 0)
-        {
-            status += $" {errors} {(errors == 1 ? "entry" : "entries")} could not be read.";
-        }
-
-        if (warnings > 0)
-        {
-            status += $" {warnings} scanner {(warnings == 1 ? "warning" : "warnings")}: {firstWarning}";
-        }
-
-        if (result.SuppressedDiagnostics > 0)
-        {
-            status += $" {result.SuppressedDiagnostics} further problems not listed.";
-        }
-
-        if (!result.IsComplete)
-        {
-            status += $" Incomplete: {result.IncompleteReason ?? "part of the tree is missing"}.";
-        }
-
-        SetState(new ScanUiState(backend, string.Empty, status, IsScanning: true, PercentComplete: 100));
+        SetState(new ScanUiState(
+            ScanStatusText.Backend(result.Backend, result.FallbackFrom),
+            string.Empty,
+            ScanStatusText.Finished(result, sizes, includeWarnings: true),
+            IsScanning: true,
+            PercentComplete: 100));
     }
 
     /// <summary>Asks the running scan to stop. It does not wait for it.</summary>
@@ -562,7 +495,7 @@ public sealed class ScanCoordinator : IDisposable
             SetStateLocked(new ScanUiState(
                 _currentState.BackendText,
                 _currentState.ProgressText,
-                "Cancelling...",
+                ScanStatusText.Cancelling,
                 IsScanning: true,
                 _currentState.PercentComplete));
         }
@@ -664,20 +597,6 @@ public sealed class ScanCoordinator : IDisposable
             // The scan ended between the check and the call.
         }
     }
-
-    public static string DescribeBackend(ScanBackend backend)
-        => backend == ScanBackend.NtfsMft ? "NTFS MFT" : "portable";
-
-    public static string DescribePhase(ScanPhase phase) => phase switch
-    {
-        ScanPhase.Starting => "Starting",
-        ScanPhase.IndexingFolders => "Indexing folders",
-        ScanPhase.Enumerating => "Reading files",
-        ScanPhase.Building => "Building the tree",
-        ScanPhase.Publishing => "Publishing",
-        ScanPhase.Finished => "Finished",
-        _ => phase.ToString(),
-    };
 
     /// <summary>
     /// Progress sink without a captured context: AppKit installs none, so the

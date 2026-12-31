@@ -16,8 +16,8 @@ public class MftProgressDisplayTests
     [Fact]
     public void IndexingPhaseHasItsOwnName()
     {
-        Assert.Equal("Indexing folders", ScanShell.DescribePhase(ScanPhase.IndexingFolders));
-        Assert.Equal("Reading files", ScanShell.DescribePhase(ScanPhase.Enumerating));
+        Assert.Equal("Indexing folders", ScanStatusText.DescribePhase(ScanPhase.IndexingFolders));
+        Assert.Equal("Reading files", ScanStatusText.DescribePhase(ScanPhase.Enumerating));
     }
 
     [Fact]

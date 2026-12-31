@@ -726,7 +726,7 @@ internal sealed class ScanShell : Form
 
         if (path.Length == 0)
         {
-            _statusLabel.Text = "Choose a folder or a volume to scan first.";
+            _statusLabel.Text = ScanStatusText.ChooseRoot;
             return;
         }
 
@@ -744,9 +744,9 @@ internal sealed class ScanShell : Form
         _scanCts = cts;
 
         SetBusy(true);
-        _backendLabel.Text = "Backend: choosing...";
+        _backendLabel.Text = ScanStatusText.ChoosingBackend;
         _progressLabel.Text = string.Empty;
-        _statusLabel.Text = $"Scanning {rootPath}";
+        _statusLabel.Text = ScanStatusText.Scanning(rootPath);
         _liveFallbackReason = null;
         ResetProgressForNewScan();
 
@@ -785,7 +785,7 @@ internal sealed class ScanShell : Form
             if (elevationNote is not null)
             {
                 // Shown now, while the fallback begins, and retained after it finishes.
-                _statusLabel.Text = elevationNote + $" Scanning {rootPath}";
+                _statusLabel.Text = elevationNote + " " + ScanStatusText.Scanning(rootPath);
             }
 
             // No scheduling token: a scan cancelled before it starts still runs and
@@ -808,9 +808,9 @@ internal sealed class ScanShell : Form
         {
             if (IsCurrent(generation))
             {
-                _backendLabel.Text = "Backend: cancelled";
+                _backendLabel.Text = ScanStatusText.CancelledBackend;
                 _progressLabel.Text = string.Empty;
-                _statusLabel.Text = "Scan cancelled. The treemap still shows the previous scan.";
+                _statusLabel.Text = ScanStatusText.Cancelled;
                 ResetProgressToZero();
             }
         }
@@ -818,9 +818,9 @@ internal sealed class ScanShell : Form
         {
             if (IsCurrent(generation))
             {
-                _backendLabel.Text = "Backend: none";
+                _backendLabel.Text = ScanStatusText.NoBackend;
                 _progressLabel.Text = string.Empty;
-                _statusLabel.Text = "Scan failed: out of memory. Try a smaller folder.";
+                _statusLabel.Text = ScanStatusText.OutOfMemory;
                 ResetProgressToZero();
             }
         }
@@ -828,9 +828,9 @@ internal sealed class ScanShell : Form
         {
             if (IsCurrent(generation))
             {
-                _backendLabel.Text = "Backend: none";
+                _backendLabel.Text = ScanStatusText.NoBackend;
                 _progressLabel.Text = string.Empty;
-                _statusLabel.Text = $"Scan failed: {exception.Message}";
+                _statusLabel.Text = ScanStatusText.Failed(exception);
                 ResetProgressToZero();
             }
         }
@@ -1013,34 +1013,22 @@ internal sealed class ScanShell : Form
         // here at the transition rather than only in the finished status line.
         if (tick.ActiveBackend.HasValue)
         {
-            string active = DescribeBackend(tick.ActiveBackend.Value);
-            _backendLabel.Text = tick.FallbackFrom.HasValue
-                ? $"Backend: {active} (fell back from {DescribeBackend(tick.FallbackFrom.Value)})"
-                : $"Backend: {active}";
+            _backendLabel.Text = ScanStatusText.Backend(tick.ActiveBackend.Value, tick.FallbackFrom);
         }
 
         if (!string.IsNullOrEmpty(tick.FallbackReason)
             && !string.Equals(_liveFallbackReason, tick.FallbackReason, StringComparison.Ordinal))
         {
             _liveFallbackReason = tick.FallbackReason;
-            _statusLabel.Text += $" Fell back: {tick.FallbackReason}";
+            _statusLabel.Text += ScanStatusText.FellBack(tick.FallbackReason);
         }
 
         // Determinate only while the scan reports a discovery estimate;
         // otherwise the bar runs marquee for the whole active scan.
-        // ScanProgress.PercentComplete is a nullable 0..99 estimate until
-        // Finished reports 100; a non-finished tick claiming 100 is clamped
-        // back to 99 so the bar never shows full before the accepted finish.
         // The percentage label always matches the bar: a whole value while
         // determinate, an honest placeholder while the estimate is unknown.
-        if (tick.PercentComplete.HasValue)
+        if (ScanStatusText.DisplayPercent(tick) is { } percent)
         {
-            int percent = Math.Clamp(tick.PercentComplete.Value, 0, 100);
-            if (tick.Phase != ScanPhase.Finished && percent >= 100)
-            {
-                percent = 99;
-            }
-
             _progressBar.Style = ProgressBarStyle.Continuous;
             _progressBar.Value = percent;
             _percentLabel.Text = $"{percent}%";
@@ -1052,7 +1040,7 @@ internal sealed class ScanShell : Form
         }
 
         _progressLabel.Text =
-            $"{DescribePhase(tick.Phase)} - {tick.EntriesScanned:N0} entries, {FormatSize(tick.BytesScanned)}{DescribeMftTraversal(tick)}";
+            $"{ScanStatusText.DescribePhase(tick.Phase)} - {tick.EntriesScanned:N0} entries, {FormatSize(tick.BytesScanned)}{DescribeMftTraversal(tick)}";
     }
 
     /// <summary>
@@ -1138,19 +1126,7 @@ internal sealed class ScanShell : Form
     /// </summary>
     private void ShowResult(ScanResult result)
     {
-        _backendLabel.Text = result.FallbackFrom is { } abandoned
-            ? $"Backend: {DescribeBackend(result.Backend)} (fell back from {DescribeBackend(abandoned)})"
-            : $"Backend: {DescribeBackend(result.Backend)}";
-
-        int errors = 0;
-        foreach (ScanDiagnostic diagnostic in result.Diagnostics)
-        {
-            if (diagnostic.Severity == ScanDiagnosticSeverity.Error)
-            {
-                errors++;
-            }
-        }
-
+        _backendLabel.Text = ScanStatusText.Backend(result.Backend, result.FallbackFrom);
         _progressLabel.Text = string.Empty;
 
         // An accepted finish owns the bar at full, consistently with
@@ -1162,31 +1138,7 @@ internal sealed class ScanShell : Form
 
         UpdateFilterInfo();
 
-        string status =
-            $"Finished in {result.Duration.TotalSeconds:F1}s - {result.FileCount:N0} files, " +
-            $"{result.DirectoryCount:N0} folders, {FormatSize(result.TotalLogicalSize)}.";
-
-        if (!string.IsNullOrEmpty(result.FallbackReason))
-        {
-            status += $" Fell back: {result.FallbackReason}";
-        }
-
-        if (errors > 0)
-        {
-            status += $" {errors} {(errors == 1 ? "entry" : "entries")} could not be read.";
-        }
-
-        if (result.SuppressedDiagnostics > 0)
-        {
-            status += $" {result.SuppressedDiagnostics} further problems not listed.";
-        }
-
-        if (!result.IsComplete)
-        {
-            status += $" Incomplete: {result.IncompleteReason ?? "part of the tree is missing"}.";
-        }
-
-        _statusLabel.Text = status;
+        _statusLabel.Text = ScanStatusText.Finished(result, $", {FormatSize(result.TotalLogicalSize)}.");
     }
 
     /// <summary>Asks the running scan to stop. It does not wait for it.</summary>
@@ -1197,7 +1149,7 @@ internal sealed class ScanShell : Form
             return;
         }
 
-        _statusLabel.Text = "Cancelling...";
+        _statusLabel.Text = ScanStatusText.Cancelling;
         RequestCancel(cts);
     }
 
@@ -1265,20 +1217,6 @@ internal sealed class ScanShell : Form
         => _publisher.Current.TryGetNode(id, out TreemapNode node)
             ? node.Name
             : id.ToString(CultureInfo.InvariantCulture);
-
-    private static string DescribeBackend(ScanBackend backend)
-        => backend == ScanBackend.NtfsMft ? "NTFS MFT" : "portable";
-
-    internal static string DescribePhase(ScanPhase phase) => phase switch
-    {
-        ScanPhase.Starting => "Starting",
-        ScanPhase.IndexingFolders => "Indexing folders",
-        ScanPhase.Enumerating => "Reading files",
-        ScanPhase.Building => "Building the tree",
-        ScanPhase.Publishing => "Publishing",
-        ScanPhase.Finished => "Finished",
-        _ => phase.ToString(),
-    };
 
     private static string FormatSize(long bytes)
     {
