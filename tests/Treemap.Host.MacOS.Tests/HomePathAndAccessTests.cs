@@ -3,7 +3,7 @@ using Xunit;
 
 namespace Treemap.Host.MacOS.Tests;
 
-/// <summary>Path-field home expansion.</summary>
+/// <summary>Path-field home expansion and the Full Disk Access hint's inputs.</summary>
 public sealed class HomePathAndAccessTests
 {
     private static readonly string Home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
@@ -51,5 +51,46 @@ public sealed class HomePathAndAccessTests
         }
 
         Assert.Equal(Path.Join(Home, "Downloads"), scanned);
+    }
+
+    [Theory]
+    [InlineData(ScanDiagnosticSeverity.Error, true)]
+    [InlineData(ScanDiagnosticSeverity.Warning, false)]
+    public async Task OnlyErrorsCountAsUnreadableAndTheFlagSurvivesTheIdleState(
+        ScanDiagnosticSeverity severity, bool expected)
+    {
+        using ScanCoordinator coordinator = new((root, _, _, _, _) =>
+            Task.FromResult(Result(root, new ScanDiagnostic(severity, "/x", "reason"))));
+
+        coordinator.StartScan("/x");
+        if (coordinator.ActiveScanTask is { } scan)
+        {
+            await scan.WaitAsync(TimeSpan.FromSeconds(10));
+        }
+
+        Assert.False(coordinator.CurrentState.IsScanning);
+        Assert.Equal(expected, coordinator.CurrentState.HasUnreadableEntries);
+    }
+
+    [Fact]
+    public void AccessIsMissingOnlyWhenTheProbeIsRefused()
+    {
+        string path = Path.GetTempFileName();
+        try
+        {
+            Assert.False(FullDiskAccess.IsMissing(path));
+            Assert.False(FullDiskAccess.IsMissing(path + ".absent"));
+
+            // Root ignores permission bits, so the refusal cannot be staged there.
+            if (!OperatingSystem.IsWindows() && Environment.UserName != "root")
+            {
+                File.SetUnixFileMode(path, UnixFileMode.None);
+                Assert.True(FullDiskAccess.IsMissing(path));
+            }
+        }
+        finally
+        {
+            File.Delete(path);
+        }
     }
 }

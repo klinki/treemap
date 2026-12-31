@@ -56,6 +56,13 @@ public sealed class MainWindowController : NSWindowController, INSMenuItemValida
     private readonly NSButton _moreButton = MakeButton("More detail", "Show one more level");
     private readonly NSButton _lessButton = MakeButton("Less detail", "Show one fewer level");
 
+    // Shown only after a scan that macOS privacy protection kept out of some folders.
+    private readonly NSTextField _accessLabel = MakeLabel(
+        "macOS blocked some folders. Grant Treemap Full Disk Access, then reopen it and scan again.");
+    private readonly NSButton _accessButton = MakeButton(
+        "Open System Settings...", "Open Privacy & Security, Full Disk Access");
+    private NSStackView _accessRow = null!;
+
     // Full-width layout roots, assigned once in BuildLayout. Each is pinned
     // leading/trailing to the root (or status column) so the map, path/filter
     // rows, progress row and status labels fill the available content width
@@ -164,6 +171,9 @@ public sealed class MainWindowController : NSWindowController, INSMenuItemValida
         _refreshButton.Activated += (_, _) => LoadVolumesAsync();
         _volumePopup.Activated += (_, _) => OnVolumeSelected();
         _pathField.Activated += (_, _) => _coordinator.StartScan(_pathField.StringValue);
+
+        _accessButton.Activated += (_, _) => OpenFullDiskAccessSettings();
+        _view.ActionFailed += ShowActionFailure;
 
         _freeBox.Activated += (_, _) => ApplySpaceVisibility();
         _unaccountedBox.Activated += (_, _) => ApplySpaceVisibility();
@@ -344,6 +354,20 @@ public sealed class MainWindowController : NSWindowController, INSMenuItemValida
             label.SetContentCompressionResistancePriority(
                 (float)NSLayoutPriority.FittingSizeCompression, NSLayoutConstraintOrientation.Horizontal);
         }
+
+        // Hidden rows take no space in a stack view, so the map keeps its full height
+        // until the hint is needed.
+        var accessRow = HorizontalRow();
+        accessRow.AddArrangedSubview(_accessLabel);
+        accessRow.AddArrangedSubview(_accessButton);
+        accessRow.AddArrangedSubview(MakeSpacer());
+        accessRow.Hidden = true;
+        _accessLabel.SetContentCompressionResistancePriority(
+            (float)NSLayoutPriority.DefaultLow, NSLayoutConstraintOrientation.Horizontal);
+        root.AddArrangedSubview(accessRow);
+        _accessRow = accessRow;
+        accessRow.LeadingAnchor.ConstraintEqualTo(root.LeadingAnchor, 8).Active = true;
+        accessRow.TrailingAnchor.ConstraintEqualTo(root.TrailingAnchor, -8).Active = true;
 
         // The filter summary keeps the same truncation contract on its own line.
         _filterInfoLabel.SetContentHuggingPriorityForOrientation(
@@ -562,11 +586,32 @@ public sealed class MainWindowController : NSWindowController, INSMenuItemValida
             }
         }
 
+        // Unreadable entries alone can be ordinary permissions, which the setting would not
+        // fix, so the hint also needs macOS to have refused the access probe.
+        _accessRow.Hidden = state.IsScanning || !state.HasUnreadableEntries || !FullDiskAccess.IsMissing();
+
         // Detail buttons follow the scan lifecycle here as well as on controller changes:
         // StartScan publishes scanning synchronously before the queued lock hop runs, and
         // Finish publishes idle together with the unlock, so refreshing here keeps More/Less
         // disabled for the whole scan and re-enabled exactly at the end.
         RefreshNav();
+    }
+
+    private void ShowActionFailure(string message)
+    {
+        if (!_disposed)
+        {
+            _statusLabel.StringValue = message;
+            _statusLabel.ToolTip = message;
+        }
+    }
+
+    private void OpenFullDiskAccessSettings()
+    {
+        if (!NSWorkspace.SharedWorkspace.OpenUrl(new NSUrl(FullDiskAccess.SettingsUrl)))
+        {
+            ShowActionFailure("Open System Settings > Privacy & Security > Full Disk Access.");
+        }
     }
 
     private async void LoadVolumesAsync()
@@ -1183,6 +1228,7 @@ public sealed class MainWindowController : NSWindowController, INSMenuItemValida
             _disposed = true;
 
             _coordinator.StateChanged -= ApplyState;
+            _view.ActionFailed -= ShowActionFailure;
             _coordinator.Controller.Changed -= OnControllerChanged;
             _coordinator.Publisher.Published -= OnPublished;
             _preparer.DisplayReady -= OnDisplayReady;

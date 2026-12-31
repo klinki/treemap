@@ -26,6 +26,7 @@
        on every test run). -->
   <ItemGroup>
     <Compile Include="..\..\src\Treemap.Host.macOS\ScanCoordinator.cs" Link="Host\ScanCoordinator.cs" />
+    <Compile Include="..\..\src\Treemap.Host.macOS\FullDiskAccess.cs" Link="Host\FullDiskAccess.cs" />
     <Compile Include="..\..\src\Treemap.Host.macOS\LaunchArgs.cs" Link="Host\LaunchArgs.cs" />
     <Compile Include="..\..\src\Treemap.Host.macOS\DisplayPreparationCoordinator.cs" Link="Host\DisplayPreparationCoordinator.cs" />
   </ItemGroup>

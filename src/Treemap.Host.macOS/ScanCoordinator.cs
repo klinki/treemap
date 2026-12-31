@@ -24,7 +24,11 @@ public sealed record ScanUiState(
     string ProgressText,
     string StatusText,
     bool IsScanning,
-    int? PercentComplete);
+    int? PercentComplete)
+{
+    /// <summary>Whether the finished scan met entries it could not read.</summary>
+    public bool HasUnreadableEntries { get; init; }
+}
 
 /// <summary>
 /// Owns scan lifecycle for the Mac host without touching AppKit: the window
@@ -496,7 +500,13 @@ public sealed class ScanCoordinator : IDisposable
             string.Empty,
             ScanStatusText.Finished(result, sizes, includeWarnings: true),
             IsScanning: true,
-            PercentComplete: 100));
+            PercentComplete: 100)
+        {
+            // Unreadable entries always make a result incomplete, but limits do too, so
+            // the error diagnostics are what distinguish them.
+            HasUnreadableEntries = result.Diagnostics.Any(
+                diagnostic => diagnostic.Severity == ScanDiagnosticSeverity.Error),
+        });
     }
 
     /// <summary>Asks the running scan to stop. It does not wait for it.</summary>

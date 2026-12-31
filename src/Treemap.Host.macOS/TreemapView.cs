@@ -89,6 +89,9 @@ public sealed class TreemapView : NSView
     private string? _pendingFilter;
     private int _pendingFocusRoot;
 
+    // Built only when assistive technology asks, and dropped whenever the layout changes.
+    private TreemapCellElement[]? _accessibilityCells;
+
     // Read from the publishing thread as well as the main thread.
     private volatile bool _disposed;
     private bool _initialized;
@@ -122,10 +125,12 @@ public sealed class TreemapView : NSView
             FontFamily = ResolveFontFamily(),
         };
 
-        // One accessible element for the whole map: individual cells are painted,
-        // not native controls, so they are not individually exposed.
+        // A plain view is invisible to VoiceOver until it says otherwise. The map is a
+        // group; its painted cells are exposed through AccessibilityChildren.
+        AccessibilityElement = true;
+        AccessibilityRole = NSAccessibilityRoles.GroupRole;
         AccessibilityLabel = "Treemap";
-        AccessibilityHelp = "Treemap visualization. Arrow keys move through history, Up goes to the parent, Home goes to the root. Double-click a folder to drill in.";
+        AccessibilityHelp = "Treemap visualization. Left and Right move through history, Up goes to the parent, Home goes to the root. Press a folder to open it.";
 
         // Both subscriptions below can fire from the very next line on, so the timer
         // methods must tolerate callbacks before the initial layout exists.
@@ -137,6 +142,9 @@ public sealed class TreemapView : NSView
         _initialized = true;
         SyncTimer();
     }
+
+    /// <summary>Raised on the main thread with a message when a context-menu action fails.</summary>
+    public event Action<string>? ActionFailed;
 
     /// <summary>Top-left origin, matching the controller's screen space.</summary>
     public override bool IsFlipped => true;
@@ -393,6 +401,18 @@ public sealed class TreemapView : NSView
             }
 
             SyncTimer();
+
+            if ((kind & (ChangeKind.Layout | ChangeKind.Camera)) != 0)
+            {
+                _accessibilityCells = null;
+
+                // Once per settled layout: an announcement per animation frame would
+                // make a screen reader restart constantly.
+                if (!_controller.IsAnimating)
+                {
+                    NSAccessibility.PostNotification(this, NSAccessibilityElement.LayoutChangedNotification);
+                }
+            }
 
             // A filter or layout change can alter the hovered folder's totals without
             // any mouse movement, so refresh the cached tooltip text here too.
@@ -654,9 +674,67 @@ public sealed class TreemapView : NSView
         UpdateTooltip();
     }
 
-    public override void RightMouseDown(NSEvent theEvent)
+    /// <summary>
+    /// The context menu for the item under the pointer, for right-click and Control-click.
+    /// The path is captured here, so a live preview arriving while the menu is open cannot
+    /// redirect an action to a different item.
+    /// </summary>
+    public override NSMenu? MenuForEvent(NSEvent theEvent)
     {
-        GoToParent();
+        if (_disposed)
+        {
+            return null;
+        }
+
+        // A click still waiting out the double-click interval would move the map
+        // underneath the open menu.
+        CancelPendingClick();
+
+        CGPoint p = ViewPoint(theEvent);
+        return BuildContextMenu(HitTestAt((float)p.X, (float)p.Y));
+    }
+
+    private NSMenu BuildContextMenu(int id)
+    {
+        TreemapSnapshot display = _controller.DisplaySnapshot;
+
+        // Without a root path nothing has been scanned, so no real item exists.
+        string? path = id >= 0 && display.RootPath is { Length: > 0 } && display.TryGetNode(id, out _)
+            ? display.GetPath(id)
+            : null;
+
+        var menu = new NSMenu { AutoEnablesItems = false };
+        menu.AddItem(new NSMenuItem("Reveal in Finder", (_, _) => RevealInFinder(path!)) { Enabled = path is not null });
+        menu.AddItem(new NSMenuItem("Copy Path", (_, _) => CopyPath(path!)) { Enabled = path is not null });
+        menu.AddItem(NSMenuItem.SeparatorItem);
+        menu.AddItem(new NSMenuItem("Go to Parent Folder", (_, _) => GoToParent()) { Enabled = _controller.CanGoUp });
+        return menu;
+    }
+
+    private void RevealInFinder(string path)
+    {
+        // Finder silently does nothing for a missing item, and a scan can be old.
+        // GetAttributes does not follow links, so a dangling link still counts as present.
+        try
+        {
+            File.GetAttributes(path);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            ActionFailed?.Invoke(exception is FileNotFoundException or DirectoryNotFoundException
+                ? $"\"{path}\" no longer exists. Scan again to refresh the map."
+                : $"\"{path}\" could not be opened: {exception.Message}");
+            return;
+        }
+
+        NSWorkspace.SharedWorkspace.ActivateFileViewer([NSUrl.FromFilename(path)]);
+    }
+
+    private static void CopyPath(string path)
+    {
+        NSPasteboard pasteboard = NSPasteboard.GeneralPasteboard;
+        pasteboard.ClearContents();
+        pasteboard.SetStringForType(path, NSPasteboardType.String.GetConstant()!);
     }
 
     public override void OtherMouseDown(NSEvent theEvent)
@@ -840,13 +918,120 @@ public sealed class TreemapView : NSView
             : string.Equals(a, b, StringComparison.Ordinal);
     }
 
+    // ---- accessibility ----
+
+    public override NSObject[]? AccessibilityChildren
+    {
+        get => AccessibilityCells();
+        set => base.AccessibilityChildren = value;
+    }
+
+    /// <summary>Lets VoiceOver describe the cell under the pointer rather than the whole map.</summary>
+    /// <remarks>Exported by selector: the .NET bindings do not surface this NSView override.</remarks>
+    [Export("accessibilityHitTest:")]
+    public NSObject? AccessibilityHitTest(CGPoint point)
+    {
+        if (_disposed || Window is not { } window)
+        {
+            return this;
+        }
+
+        CGPoint local = ConvertPointFromView(window.ConvertPointFromScreen(point), null);
+        PointF content = _controller.Camera.ScreenToContent(new PointF((float)local.X, (float)local.Y));
+        int index = HitTester.HitTestFrame(_controller.CurrentFrame, content.X, content.Y);
+        if (index < 0)
+        {
+            return this;
+        }
+
+        int id = _controller.CurrentFrame[index].NodeId;
+        return Array.Find(AccessibilityCells(), cell => cell.NodeId == id) ?? (NSObject)this;
+    }
+
+    private TreemapCellElement[] AccessibilityCells()
+    {
+        if (_disposed)
+        {
+            return [];
+        }
+
+        if (_accessibilityCells is null)
+        {
+            TreemapSnapshot display = _controller.DisplaySnapshot;
+            List<TreemapCellElement> cells = [];
+            foreach (TweenedCell cell in _controller.CurrentFrame)
+            {
+                if (cell.Alpha > 0.01f && display.TryGetNode(cell.NodeId, out TreemapNode node))
+                {
+                    cells.Add(new TreemapCellElement(
+                        this, cell, $"{node.Name}, {TreemapRenderer.FormatCellSize(cell)}"));
+                }
+            }
+
+            _accessibilityCells = [.. cells];
+        }
+
+        return _accessibilityCells;
+    }
+
+    /// <summary>Screen rectangle of a content-space rectangle, for accessibility frames.</summary>
+    internal CGRect ContentToScreen(in RectF bounds)
+    {
+        if (_disposed || Window is not { } window)
+        {
+            return CGRect.Empty;
+        }
+
+        RectF view = _controller.Camera.ContentToScreen(bounds);
+        return window.ConvertRectToScreen(
+            ConvertRectToView(new CGRect(view.X, view.Y, view.Width, view.Height), null));
+    }
+
+    /// <summary>Opens a cell's context menu at its centre, for assistive technology.</summary>
+    internal bool ShowContextMenu(int nodeId, in RectF bounds)
+    {
+        if (_disposed)
+        {
+            return false;
+        }
+
+        CancelPendingClick();
+        PointF centre = _controller.Camera.ContentToScreen(bounds.Center);
+        CGPoint location = new(centre.X, centre.Y);
+
+        // Menu tracking blocks until the menu closes, so it must not run inside the
+        // accessibility request, which would time out.
+        DispatchQueue.MainQueue.DispatchAsync(() =>
+        {
+            if (!_disposed)
+            {
+                BuildContextMenu(nodeId).PopUpMenu(null, location, this);
+            }
+        });
+        return true;
+    }
+
+    /// <summary>Opens a folder, as double-clicking it does.</summary>
+    internal bool OpenFolder(int nodeId)
+    {
+        if (_disposed || !_controller.FocusNode(nodeId))
+        {
+            return false;
+        }
+
+        CancelPendingClick();
+        StopTimer(ref _resizeTimer);
+        _controller.Relayout(animate: true);
+        return true;
+    }
+
     // ---- keyboard ----
 
     public override void KeyDown(NSEvent theEvent)
     {
         // Virtual key codes: 51 backspace, 115 home, 123 left, 124 right, 126 up.
         // Back steps through navigation history; the actual parent stays on
-        // right-click, the Up key and the toolbar.
+        // the Up key, the context menu and the toolbar.
         switch (theEvent.KeyCode)
         {
             case 51:
