@@ -18,9 +18,10 @@ full screen; Option-click zooms to the available screen area. The treemap
 is a custom AppKit view rendered with SkiaSharp 4 through a software bitmap and
 CoreGraphics. Scan a folder by entering a path and pressing Enter, or choose one
 with Browse and click Scan. Launching without a path leaves the app idle.
+The map stays fitted to the pane. Use clicks and navigation buttons to explore folders.
 Starting a scan resets detail to level 1 and clears temporary expansion. Detail
 buttons and single-click expansion stay disabled until the scan finishes, is
-cancelled, or fails. Hover, zoom, pan, and navigation remain available.
+cancelled, or fails. Hover and navigation remain available.
 
 Install .NET SDK 10.0.401 (selected by `global.json`), the `macos` workload,
 and the Xcode version required by that workload. See Microsoft's
@@ -336,13 +337,13 @@ tooltip shows the absolute path and logical or allocated size from the snapshot.
   subtree to the global detail level. Clicking a deeper folder keeps its ancestor
   path open and reveals its immediate children at the default detail level.
 - Double-click a folder to focus its subtree. Back and Forward restore previous
-  focus and camera positions. Up moves to the actual parent; Home returns to the
+  folder views. Up moves to the actual parent; Home returns to the
   scan root and fits the camera.
 - Backspace or Left goes back, Right goes forward, Up or right-click goes to the
-  parent, and Home or middle-click returns home. The wheel zooms around the cursor;
-  dragging pans.
+  parent, and Home or middle-click returns home. The Mac pane stays fitted to its
+  window. On Windows, the wheel zooms around the cursor and dragging pans.
 - More detail and Less detail change visible descendant depth from 1 to 64 without
-  rescanning or changing zoom. The desktop starts at level 1, showing only the
+  rescanning. The desktop starts at level 1, showing only the
   immediate folders and files; level 2 shows their children, and so on. Each More
   step reveals exactly one further generation, and Less reverses it, bounded at
   level 1.

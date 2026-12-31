@@ -8,7 +8,7 @@ using Treemap.Skia;
 namespace Treemap.Host.MacOS;
 
 /// <summary>
-/// A self-contained AppKit treemap view: forwards mouse, wheel, pinch and key
+/// A self-contained AppKit treemap view: forwards mouse and key
 /// input to a <see cref="TreemapController"/>, lets <see cref="TreemapRenderer"/>
 /// rasterise a frame into an off-screen Skia bitmap that shares its pixels with
 /// a CoreGraphics bitmap context, and draws that image once per display pass.
@@ -47,7 +47,7 @@ public sealed class TreemapView : NSView
     /// <summary>Backdrop behind the treemap, so untouched pixels match the window chrome.</summary>
     private static readonly SKColor Background = new(0x1E, 0x1E, 0x1E);
 
-    /// <summary>Pixels a drag may travel before it stops counting as a click.</summary>
+    /// <summary>Pixels the pointer may move while pressed before it stops counting as a click.</summary>
     private const float ClickSlop = 3f;
 
     /// <summary>Logical label sizes; multiplied by the backing scale for device pixels.</summary>
@@ -92,10 +92,9 @@ public sealed class TreemapView : NSView
     // Read from the publishing thread as well as the main thread.
     private volatile bool _disposed;
     private bool _initialized;
-    private bool _dragging;
-    private bool _movedWhileDown;
-    private CGPoint _dragOrigin;
-    private CGPoint _lastMouse;
+    private bool _buttonDown;
+    private bool _movedWhilePressed;
+    private CGPoint _pressOrigin;
 
     public TreemapView(
         TreemapController controller,
@@ -368,7 +367,7 @@ public sealed class TreemapView : NSView
     /// Applies the backing scale plus the camera. Cell geometry draws in content
     /// coordinates; without the camera the treemap would always be a 1x1 unit square
     /// pinned to the top-left corner. Labels are mapped to device pixels inside the
-    /// renderer, so they stay readable at any zoom and sharp on Retina.
+    /// renderer, so they stay readable at the fitted scale and sharp on Retina.
     /// </summary>
     private void ApplyCamera(SKCanvas canvas, float backingScale)
     {
@@ -586,56 +585,45 @@ public sealed class TreemapView : NSView
             LatchPendingClick((float)p.X, (float)p.Y);
         }
 
-        _dragging = true;
-        _movedWhileDown = false;
-        _dragOrigin = ViewPoint(theEvent);
-        _lastMouse = _dragOrigin;
+        _buttonDown = true;
+        _movedWhilePressed = false;
+        _pressOrigin = ViewPoint(theEvent);
     }
 
     public override void MouseDragged(NSEvent theEvent)
     {
-        if (!_dragging)
+        if (!_buttonDown)
         {
             return;
         }
 
         CGPoint p = ViewPoint(theEvent);
-        nfloat dx = p.X - _lastMouse.X;
-        nfloat dy = p.Y - _lastMouse.Y;
-        _lastMouse = p;
 
-        // View coordinates are flipped, so deltas are already in the controller's
-        // top-left screen space: no sign correction is needed.
-        if (Math.Abs((double)(p.X - _dragOrigin.X)) > ClickSlop
-            || Math.Abs((double)(p.Y - _dragOrigin.Y)) > ClickSlop)
+        if (Math.Abs((double)(p.X - _pressOrigin.X)) > ClickSlop
+            || Math.Abs((double)(p.Y - _pressOrigin.Y)) > ClickSlop)
         {
-            _movedWhileDown = true;
+            _movedWhilePressed = true;
 
-            // A drag is a pan, not a click: drop the latched press so the
+            // A press that moves is not a click: drop the latched press so the
             // release does not expand anything.
             CancelPendingClick();
-        }
-
-        if (dx != 0 || dy != 0)
-        {
-            _controller.DragBy((float)dx, (float)dy);
         }
     }
 
     public override void MouseUp(NSEvent theEvent)
     {
-        if (!_dragging)
+        if (!_buttonDown)
         {
             return;
         }
 
-        _dragging = false;
+        _buttonDown = false;
 
-        // A drag ending elsewhere selects nothing; its latch was already
+        // A moved press selects nothing; its latch was already
         // dropped on move. A clean release starts the deferred-click
         // interval - selection happens when it fires, not here, so a
         // double-click can still navigate first.
-        if (!_movedWhileDown && _hasPendingClick && !_disposed)
+        if (!_movedWhilePressed && _hasPendingClick && !_disposed)
         {
             StopTimer(ref _clickTimer);
             _clickTimer = NSTimer.CreateScheduledTimer(
@@ -648,7 +636,7 @@ public sealed class TreemapView : NSView
     {
         base.MouseMoved(theEvent);
 
-        if (_dragging)
+        if (_buttonDown)
         {
             return;
         }
@@ -701,10 +689,10 @@ public sealed class TreemapView : NSView
         int latchedFocusRoot = _pendingFocusRoot;
         CancelPendingClick();
 
-        // The second press already re-armed the drag state; drop it so the trailing
+        // The second press already re-armed the button state; drop it so the trailing
         // MouseUp does not also fire a selection.
-        _dragging = false;
-        _movedWhileDown = true;
+        _buttonDown = false;
+        _movedWhilePressed = true;
 
         if (latchedId >= 0 && IsPendingValid(latchedId, latchedSource, latchedFilter, latchedFocusRoot))
         {
@@ -753,7 +741,7 @@ public sealed class TreemapView : NSView
 
         // Never while the button is still held: the timer only starts on a
         // clean release.
-        if (!_hasPendingClick || _dragging)
+        if (!_hasPendingClick || _buttonDown)
         {
             return;
         }
@@ -774,7 +762,7 @@ public sealed class TreemapView : NSView
         // Detail lock: a scan holds the default level for its whole run, so a click
         // latched before/during the scan must not raise detail when it fires. The
         // controller also ignores Expand while locked; this early exit keeps the latch
-        // from even touching selection during live previews. Hover/zoom/pan stay usable.
+        // from even touching selection during live previews. Hover stays usable.
         if (_controller.IsDetailLocked)
         {
             return;
@@ -850,37 +838,6 @@ public sealed class TreemapView : NSView
         return OperatingSystem.IsWindows()
             ? string.Equals(a, b, StringComparison.OrdinalIgnoreCase)
             : string.Equals(a, b, StringComparison.Ordinal);
-    }
-
-    public override void ScrollWheel(NSEvent theEvent)
-    {
-        CGPoint p = ViewPoint(theEvent);
-
-        // Trackpads report precise deltas; wheels report line scrolls. Both share
-        // the positive-up convention, matching the reference zoom direction.
-        double notches = theEvent.HasPreciseScrollingDeltas
-            ? (double)theEvent.ScrollingDeltaY / 10.0
-            : (double)theEvent.DeltaY;
-
-        if (notches != 0)
-        {
-            _controller.WheelZoom((float)notches, (float)p.X, (float)p.Y);
-        }
-    }
-
-    public override void MagnifyWithEvent(NSEvent theEvent)
-    {
-        CGPoint p = ViewPoint(theEvent);
-
-        // AppKit reports each event's delta, not a cumulative total: apply it
-        // directly. Routing through the controller raises Changed so the view
-        // repaints and navigation state stays in step; touching Camera.ZoomAt
-        // directly would do neither.
-        float factor = 1f + (float)theEvent.Magnification;
-        if (factor != 1f)
-        {
-            _controller.PinchZoom(factor, (float)p.X, (float)p.Y);
-        }
     }
 
     // ---- keyboard ----
