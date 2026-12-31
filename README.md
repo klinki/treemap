@@ -7,6 +7,8 @@ backend. Windows uses WinForms; macOS uses native AppKit controls through the
 .NET for macOS bindings. Both hosts share the portable .NET 10 scanner, layout,
 navigation, and SkiaSharp renderer.
 
+[![CI](https://github.com/klinki/treemap/actions/workflows/ci.yml/badge.svg)](https://github.com/klinki/treemap/actions/workflows/ci.yml)
+
 This project is heavily inspired by [SpaceSniffer](https://www.uderzo.it/main_products/space_sniffer/).
 
 ## macOS
@@ -17,8 +19,11 @@ and navigation buttons share one row below the filters. The green window button 
 full screen; Option-click zooms to the available screen area. The treemap
 is a custom AppKit view rendered with SkiaSharp 4 through a software bitmap and
 CoreGraphics. Scan a folder by entering a path and pressing Enter, or choose one
-with Browse and click Scan. Launching without a path leaves the app idle.
+with Browse and click Scan. A leading `~` means your home folder. Launching without
+a path leaves the app idle.
 The map stays fitted to the pane. Use clicks and navigation buttons to explore folders.
+Right-click or Control-click an item to reveal it in Finder, copy its path, or go to
+the parent folder. VoiceOver can read each visible cell and open folders.
 Starting a scan resets detail to level 1 and clears temporary expansion. Detail
 buttons and single-click expansion stay disabled until the scan finishes, is
 cancelled, or fails. Hover and navigation remain available.
@@ -28,6 +33,9 @@ and the Xcode version required by that workload. See Microsoft's
 [.NET for Apple releases](https://github.com/dotnet/macios/releases) for matching
 SDK and Xcode versions. The Windows solution remains separate, so Windows builds
 do not require the Mac workload.
+
+If the build stops because Xcode is slightly newer than the workload expects, add
+`-p:ValidateXcodeVersion=false` to try it anyway. Prefer a matching pair for releases.
 
 ```sh
 dotnet workload install macos
@@ -46,6 +54,11 @@ host project with `-p:RuntimeIdentifier=osx-arm64` or `osx-x64`; its app is then
 under that runtime's output directory. The development bundle has not been
 notarized for distribution.
 
+macOS hides some folders from apps without Full Disk Access. When that affects a scan,
+the window offers a button to the right System Settings page; reopen the app and scan
+again after granting it. The development bundle is ad-hoc signed, so macOS can ask
+for the grant again after a rebuild.
+
 When switching between universal and single-architecture builds, start with
 clean host output. Mixed incremental bundles can fail while merging the native
 Skia library; a clean universal rebuild resolved this during verification.
@@ -63,106 +76,6 @@ Selecting a mounted path other than `/` currently produces a folder map without
 synthetic free/unaccounted blocks.
 Filters and file counts are prepared on a background worker. Layout and drawing
 run on the main thread, so very large trees can still cause pauses.
-
-### Local Xcode 27 preview toolchain
-
-The verification machine has Xcode 27.0 and an installed .NET macOS preview SDK
-`27.0.10539-xcode27.0`. Its default workload is `26.5.10318`, which requires
-Xcode 26.6. With those exact installed packs, use the explicit preview opt-in:
-
-```sh
-dotnet build Treemap.macOS.slnx -c Release -m:1 --disable-build-servers \
-  -p:UseSharedCompilation=false -p:BuildInParallel=false \
-  -p:TreemapMacOSPlatformVersion=27.0 \
-  -p:TreemapMacOSPreviewDiagnostic=XCODE_27_0_PREVIEW
-```
-
-These properties apply only to the Mac host. They do not install the preview
-workload or bypass Xcode version checks. Prefer a matching stable workload and
-Xcode for normal development.
-
-### Initial macOS verification (2026-10-13)
-
-The universal Release bundle built with zero warnings and errors on macOS 27.0.1
-using the preview toolchain above. Its executable and Skia library contain arm64
-and x86_64 slices; local code-signature verification passed. Only arm64 was run.
-All 638 runnable Core, scanner, Skia, and Mac coordination tests passed;
-15 scanner tests were skipped for platform requirements. The Mac coordination
-tests exercise the production AppKit-free scan and filter sources, including
-queued dispatch, cancellation, stale results, latest-filter wins, and close.
-
-A real fixture scan rendered through the AppKit view and reported 8 files,
-5 folders, 4,861,952 logical bytes, 100%, and detail level 1. Native frame checks
-at widths 1100 and 740 (minimum window 740×520) confirmed usable map dimensions,
-flexible path input, and full-width status/filter summaries. Launching without
-arguments stayed idle. The synthetic `--self-check output.png` also passed layout,
-focus, filtering, and renderer checks; it does not exercise AppKit input.
-
-At that stage native UI automation returned `cgWindowNotFound`, so mouse, trackpad, menus,
-folder-picker interaction, and visual compositing of native buttons remain
-unverified. Native content captures omit some compositor effects. Large-tree
-Mac responsiveness and macOS 14 runtime compatibility have not been measured.
-The Windows solution also cross-compiled with zero warnings and errors using
-`EnableWindowsTargeting=true`; Windows runtime tests were not rerun on this Mac.
-Logs, native frame snapshots,
-and content captures are under `artifacts/verification/macos-host/` (git-ignored).
-
-### macOS regression corrections (2026-10-13)
-
-The native toolbar was replaced by regular rounded buttons below the filters.
-Native UI checks verified scan, filter Apply/Clear, progressive single-click
-expansion through Users → Library → nested, window zoom and restoration, and
-full screen. Nested expansion retains its ancestor path and leaves unrelated
-branches collapsed at the global detail level.
-
-A written-file/hard-link/symlink fixture reported 1,875,968 allocated bytes.
-A generated sparse file with a 3 TiB apparent length and zero allocated blocks
-left the map at 1.8 MB; filtering to that file rendered a 0 B map and separately
-reported its apparent length. The generated sparse file was removed before the
-real `/` retest. Native identity tests and scripted regressions cover repeated
-directories, hard links, mount boundaries, metadata failures, queued directory
-replacement, memory estimates, preview/final weights, and legacy Windows sizing.
-Skipped links are summarized without one diagnostic per link.
-
-The final universal macOS build and Windows cross-build passed with zero warnings
-and errors. All 710 runnable tests passed; 15 scanner tests were skipped for
-platform requirements. Native code-signature verification passed.
-
-A visible `/` scan finished in 261.6 seconds, retained 3,214,871 file names and
-674,015 folders, and reported 537.9 GB allocated versus 1.4 TB apparent. The map
-showed 926.4 GB capacity, 314.8 GB free and 73.6 GB unaccounted. The previous
-per-name/root-alias walk reported 2.9 TB apparent across 6,116,897 file names.
-Single-clicking the real `/Users/david/Library` then revealed its children while
-retaining the Users and david ancestor headers. The corrected scan remained
-explicitly incomplete because protected paths could
-not be read (200 retained unreadable diagnostics, 619 further problems). These
-figures reflect this live machine and its permissions, not an exact APFS exclusive
-storage measurement. No default memory cap was added.
-
-Logs and recorded observations are under
-`artifacts/verification/macos-accounting/` (git-ignored). macOS 14 and x86_64 runtime
-checks remain unverified; only arm64 ran here. APFS shared extents can still make
-per-file allocated totals differ from exclusive container usage.
-
-### Scan detail and single-click corrections (2026-10-14)
-
-Mac scans now reset to detail level 1 and hold it throughout live previews.
-More/Less and temporary expansion are ignored until the scan ends; successful
-completion, cancellation, and failure release the lock. Each single click adds
-one generation, retaining the ancestor path and the global depth of other branches.
-At default detail, Users reveals david; david reveals Library; Library reveals
-its immediate children.
-
-The universal Mac build and Windows cross-build passed with zero warnings and
-errors. All 719 runnable tests passed, with 15 scanner tests skipped for platform
-requirements. Checks cover successive one-level clicks, weighted cells, active
-previews, queued callbacks, cancellation, and failure. A native `/` scan started
-after raising detail, retained a one-level map through previews, and finished in
-246.7 seconds. More/Less stayed disabled during the scan; More worked afterward,
-and Less returned the finished map to default detail. Native coordinate clicks
-returned `noWindowsAvailable` during this review, so the new click behavior was
-verified through controller/layout tests. Evidence is under
-`artifacts/verification/macos-detail/` (git-ignored).
 
 ## Windows prerequisites
 
@@ -337,11 +250,12 @@ tooltip shows the absolute path and logical or allocated size from the snapshot.
   subtree to the global detail level. Clicking a deeper folder keeps its ancestor
   path open and reveals its immediate children at the default detail level.
 - Double-click a folder to focus its subtree. Back and Forward restore previous
-  folder views. Up moves to the actual parent; Home returns to the
+  folder views, refitted if the window size has changed. Up moves to the actual parent; Home returns to the
   scan root and fits the camera.
-- Backspace or Left goes back, Right goes forward, Up or right-click goes to the
-  parent, and Home or middle-click returns home. The Mac pane stays fitted to its
-  window. On Windows, the wheel zooms around the cursor and dragging pans.
+- Backspace or Left goes back, Right goes forward, Up goes to the parent, and Home
+  or middle-click returns home. The Mac pane stays fitted to its window, and
+  right-click opens a menu. On Windows, right-click goes to the parent, the wheel
+  zooms around the cursor, and dragging pans.
 - More detail and Less detail change visible descendant depth from 1 to 64 without
   rescanning. The desktop starts at level 1, showing only the
   immediate folders and files; level 2 shows their children, and so on. Each More
@@ -396,73 +310,6 @@ for the launched process. That managed heap limit supplements the kernel caps.
 `-DisableMemoryLimits` clears .NET heap-limit variables and omits kernel memory
 caps; the result JSON records `MemoryLimitsEnabled: false`.
 
-## Verification (2026-10-11)
-
-All 548 runnable tests passed in Release, including 78 hidden WinForms tests.
-Five scanner tests were explicitly skipped because of platform or symbolic-link
-permissions. All 11 projects built with zero warnings and errors. The final full
-test run completed in 29.0 seconds and its process tree peaked at 149.5 MiB committed
-memory. Builds, tests, and rendering fixtures used the bounded runner. Eleven hidden
-window fixtures covered initial and discovered space, full-width and portrait
-layouts, temporary detail, folder focus, filename filtering, no matches, and narrow
-toolbar and filter wrapping. See the
-[scan exploration evidence](docs/features/scan-exploration/verification.md).
-
-Earlier real-directory checks verified publication, stable IDs, limits, cancellation,
-and Windows access-denied fallback. See the
-[scanner review evidence](docs/features/filesystem-scanner/verification.md) for details.
-
-The native MFT path passed record fixtures and an elevated visible C: scan; see
-[attempt 005](docs/bugs/002-ntfs-scan-map-reset/fix-attempt-005.md).
-Linux runtime checks remain unverified. macOS evidence is recorded separately below.
-
-Before the scanner change, one BenchmarkDotNet 0.15.8 ShortRun measurement completed
-for `Layout10K`: mean
-**1.177 ms**, standard deviation **0.0277 ms**, **1.91 MB allocated per operation**,
-three measured iterations. The 99.9% confidence interval is wide (0.671–1.682 ms);
-this is an initial measurement under the stated caps. The complete benchmark process
-tree peaked at 280.1 MiB. Other benchmark cases remain unmeasured. No benchmark was
-rerun for the scanner, reference interaction, or scan exploration changes.
-
-Logs are in `artifacts/verification/`; workload results are in
-`BenchmarkDotNet/results/` below that directory. Runner JSON verifies resource use;
-BenchmarkDotNet workload samples establish that the benchmark actually ran.
-
-Live previews received during an active tween snap to the newest layout. Other
-interrupted transitions can still jump from the previous target. When retained nodes
-reverse ancestor relationships, the prepared draw order follows the target hierarchy.
-
-## Large-scan verification (2026-10-12)
-
-All 610 affected Core, scanner, desktop, and Skia tests passed; six scanner tests
-were skipped. An elevated minimized diagnostic enumerated 3,542,813 C: entries
-and published the final map in 179.1 seconds. Peak job memory was 1.52 GB under
-the 2 GB app budget.
-Every recorded frame remained at default detail 1. NTFS declined fragmented
-attributes, so the portable fallback completed the accessible inventory; protected
-paths remain reported as unreadable. See
-[attempt 003](docs/bugs/002-ntfs-scan-map-reset/fix-attempt-003.md) for limits and evidence.
-
-The subsequent visible app retest failed with an out-of-memory error. The user
-then requested no memory limits. After that change, a visible, maximized C: scan
-published all 3,543,334 accessible entries in 156.6 seconds, reached 100%, and
-retained detail 1 without a reset. Peak process/job memory was 2.35 GB. Scanner
-321 and desktop 86 tests passed, with six skips. See
-[attempt 004](docs/bugs/002-ntfs-scan-map-reset/fix-attempt-004.md) for the updated
-constraints and evidence. The user accepted the repair on 2026-10-12.
-
-With extension-record support, an elevated visible C: scan stayed on NTFS MFT
-without fallback, retained 3,544,475 discovered entries, reached 100%, and kept
-detail 1. Scan time was 180.5 seconds; peak process/job memory was about 2.17 GB,
-with memory limits disabled. One MFT record without a visible name still produced
-an explicit incomplete result; no memory stop, reset, or crash occurred. Scanner
-383 tests and host 86 tests passed, with six scanner platform skips. See
-[attempt 005](docs/bugs/002-ntfs-scan-map-reset/fix-attempt-005.md) for verification
-and remaining warnings. The user confirmed native scanning on 2026-10-12.
-
-Native traversal progress passed 496 scanner/host checks (six scanner skips).
-A visible C: run showed advancing indexing percentages before any files were
-emitted, a known 4.15 GB MFT table, and approximate remaining time in both passes.
-It retained the native final map at 100% and detail 1. The existing nameless-record
-warning remained. See [attempt 006](docs/bugs/002-ntfs-scan-map-reset/fix-attempt-006.md)
-for live evidence. The user confirmed this progress change on 2026-10-12.
+Dated verification records are in [docs/verification](docs/verification):
+[macOS](docs/verification/macos.md) and
+[scanner and Windows](docs/verification/scanner-and-windows.md).
