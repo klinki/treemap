@@ -724,7 +724,7 @@ public sealed class TreemapController
         return true;
     }
 
-    /// <summary>Steps back through navigation history, restoring focus and camera.</summary>
+    /// <summary>Steps back through history, restoring focus, and the camera if the viewport is unchanged.</summary>
     public bool GoBack()
     {
         if (_backStack.Count == 0)
@@ -732,18 +732,18 @@ public sealed class TreemapController
             return false;
         }
 
-        _forwardStack.Add(new NavigationEntry(_focusRootNodeId, _camera.Capture()));
+        _forwardStack.Add(new NavigationEntry(_focusRootNodeId, _camera.Capture(), _viewport));
         NavigationEntry entry = _backStack[^1];
         _backStack.RemoveAt(_backStack.Count - 1);
 
         _focusRootNodeId = entry.FocusRootNodeId;
         _temporaryExpandedNodeId = -1;
-        _camera.Apply(entry.Camera);
+        RestoreCamera(entry);
         Raise(ChangeKind.Navigation);
         return true;
     }
 
-    /// <summary>Steps forward through navigation history, restoring focus and camera.</summary>
+    /// <summary>Steps forward through history, restoring focus, and the camera if the viewport is unchanged.</summary>
     public bool GoForward()
     {
         if (_forwardStack.Count == 0)
@@ -751,13 +751,13 @@ public sealed class TreemapController
             return false;
         }
 
-        _backStack.Add(new NavigationEntry(_focusRootNodeId, _camera.Capture()));
+        _backStack.Add(new NavigationEntry(_focusRootNodeId, _camera.Capture(), _viewport));
         NavigationEntry entry = _forwardStack[^1];
         _forwardStack.RemoveAt(_forwardStack.Count - 1);
 
         _focusRootNodeId = entry.FocusRootNodeId;
         _temporaryExpandedNodeId = -1;
-        _camera.Apply(entry.Camera);
+        RestoreCamera(entry);
         Raise(ChangeKind.Navigation);
         return true;
     }
@@ -981,7 +981,7 @@ public sealed class TreemapController
             return;
         }
 
-        _backStack.Add(new NavigationEntry(_focusRootNodeId, _camera.Capture()));
+        _backStack.Add(new NavigationEntry(_focusRootNodeId, _camera.Capture(), _viewport));
         if (_backStack.Count > MaxHistoryEntries)
         {
             _backStack.RemoveAt(0);
@@ -1341,5 +1341,21 @@ public sealed class TreemapController
             || MathF.Abs(_camera.Pan.Y - fitted.Pan.Y) > panTol;
     }
 
-    private readonly record struct NavigationEntry(int FocusRootNodeId, CameraTransform Camera);
+    /// <summary>
+    /// Restores a history entry's camera, or refits when the viewport has changed since
+    /// it was captured: a transform only makes sense for the window size it was made in.
+    /// </summary>
+    private void RestoreCamera(in NavigationEntry entry)
+    {
+        if (entry.Viewport.Equals(_viewport))
+        {
+            _camera.Apply(entry.Camera);
+        }
+        else
+        {
+            _camera.FitToContent(ContentBounds, _viewport, FitMargin);
+        }
+    }
+
+    private readonly record struct NavigationEntry(int FocusRootNodeId, CameraTransform Camera, RectF Viewport);
 }

@@ -158,6 +158,41 @@ public class ReferenceInteractionsTests
     }
 
     [Fact]
+    public void BackAndForwardRefitTheCameraAfterAResize()
+    {
+        SnapshotPublisher publisher = new(SampleTree());
+        publisher.Publish(publisher.Current.Root);
+        TreemapController controller = NewController(publisher);
+        RectF original = controller.Viewport;
+
+        Assert.True(controller.FocusNode(2));
+        controller.Relayout(animate: false);
+
+        RectF resized = new(0, 0, original.Width * 2f, original.Height * 1.5f);
+        controller.SetViewport(resized);
+        controller.Relayout(animate: false);
+
+        Assert.True(controller.GoBack());
+        controller.Relayout(animate: false);
+        AssertFillsViewport(controller);
+
+        // Forward was captured at the new size; resize again so it is stale too.
+        controller.SetViewport(original);
+        Assert.True(controller.GoForward());
+        controller.Relayout(animate: false);
+        AssertFillsViewport(controller);
+    }
+
+    private static void AssertFillsViewport(TreemapController controller)
+    {
+        RectF map = controller.Camera.ContentToScreen(TreemapController.ContentBoundsFor(controller.Viewport));
+        Assert.Equal(controller.Viewport.Width, map.Width, tolerance: 1f);
+        Assert.Equal(controller.Viewport.Height, map.Height, tolerance: 1f);
+        Assert.Equal(0f, map.X, tolerance: 1f);
+        Assert.Equal(0f, map.Y, tolerance: 1f);
+    }
+
+    [Fact]
     public void NewNavigationClearsForwardHistory()
     {
         SnapshotPublisher publisher = new(SampleTree());
