@@ -180,6 +180,23 @@ public sealed class ScanCoordinator : IDisposable
             ? node.Name
             : id.ToString(CultureInfo.InvariantCulture);
 
+    /// <summary>
+    /// Expands a leading <c>~</c> or <c>~/</c> to the user's home folder, as a shell
+    /// would. Anything else, including <c>~name</c>, is returned unchanged.
+    /// </summary>
+    public static string ExpandHome(string path)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+
+        if (path != "~" && !path.StartsWith("~/", StringComparison.Ordinal))
+        {
+            return path;
+        }
+
+        string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        return home.Length == 0 ? path : Path.Join(home, path.AsSpan(1));
+    }
+
     public void StartScan(string? rootPath)
     {
         TaskCompletionSource<object?> completion;
@@ -205,6 +222,8 @@ public sealed class ScanCoordinator : IDisposable
                     PercentComplete: _currentState.PercentComplete));
                 return;
             }
+
+            path = ExpandHome(path);
 
             int generation = ++_generation;
             CancellationTokenSource cts = new();

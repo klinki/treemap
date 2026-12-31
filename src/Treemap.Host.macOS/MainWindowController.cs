@@ -645,9 +645,10 @@ public sealed class MainWindowController : NSWindowController, INSMenuItemValida
         // or the path field, so the confirmation says Choose, not Scan.
         panel.Prompt = "Choose";
 
-        if (Directory.Exists(_pathField.StringValue))
+        string current = ScanCoordinator.ExpandHome(_pathField.StringValue);
+        if (Directory.Exists(current))
         {
-            panel.DirectoryUrl = NSUrl.FromFilename(_pathField.StringValue);
+            panel.DirectoryUrl = NSUrl.FromFilename(current);
         }
 
         if ((NSModalResponse)panel.RunModal() == NSModalResponse.OK
