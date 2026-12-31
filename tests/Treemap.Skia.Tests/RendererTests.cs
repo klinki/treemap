@@ -497,6 +497,57 @@ public class RendererTests
     }
 
     [Fact]
+    public void ReusedRendererDrawsTheSameLabelsAsAFreshOne()
+    {
+        // The renderer remembers fitted labels between frames, so a warm one must match a
+        // cold one exactly after the name, the cell width and the font size each change.
+        (string Name, float Width, float Font)[] frames =
+        [
+            ("a-long-file-name-that-needs-truncating.bin", 90f, 12f),
+            ("renamed-file-that-also-needs-truncating.bin", 90f, 12f),
+            ("renamed-file-that-also-needs-truncating.bin", 60f, 12f),
+            ("renamed-file-that-also-needs-truncating.bin", 60f, 20f),
+            ("a-long-file-name-that-needs-truncating.bin", 90f, 12f),
+        ];
+
+        using TreemapRenderer warm = new();
+        foreach ((string name, float width, float font) in frames)
+        {
+            using TreemapRenderer cold = new();
+            using SKBitmap expected = Render(cold, name, width, font);
+            using SKBitmap actual = Render(warm, name, width, font);
+            using SKBitmap repeated = Render(warm, name, width, font);
+            Assert.Equal(expected.Bytes, actual.Bytes);
+            Assert.Equal(expected.Bytes, repeated.Bytes);
+        }
+
+        static SKBitmap Render(TreemapRenderer renderer, string name, float width, float font)
+        {
+            TweenedCell cell = new()
+            {
+                NodeId = 10,
+                Bounds = new RectF(0, 0, width, 60),
+                Alpha = 1f,
+                Depth = 1,
+                Kind = NodeKind.File,
+                ColorGroup = 1,
+                AreaFraction = 1f,
+                HasChildren = false,
+                IsEntering = false,
+                ParentIndex = -1,
+                LogicalSize = 5000,
+                PhysicalSize = 5000,
+            };
+            renderer.NameResolver = _ => name;
+            SKBitmap bitmap = new(100, 60);
+            using SKCanvas canvas = new(bitmap);
+            canvas.Clear(SKColors.Black);
+            renderer.Draw(canvas, [cell], new RenderState { BaseFontSize = font });
+            return bitmap;
+        }
+    }
+
+    [Fact]
     public void LongLeafNameKeepsSizeLineVisibleWithinScaledCell()
     {
         TweenedCell cell = new()

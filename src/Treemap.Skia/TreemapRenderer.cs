@@ -53,6 +53,16 @@ public sealed class TreemapRenderer : IDisposable
     private readonly List<TweenedCell> _settledFrame = [];
     private readonly List<int> _hoverPath = [];
 
+    /// <summary>
+    /// Fitted labels from earlier frames. Measuring dominates label drawing, and a hover
+    /// repaints the same cells at the same sizes, so the fit is remembered per input. The
+    /// text itself is part of the key, so a renamed or resized node never sees a stale one.
+    /// </summary>
+    private readonly Dictionary<LabelKey, FittedLabel> _fittedLabels = [];
+
+    /// <summary>Bound on <see cref="_fittedLabels"/>; animation frames produce ever-new widths.</summary>
+    private const int MaxFittedLabels = 16_384;
+
     private SKTypeface? _typeface;
     private SKFont _font = new();
 
@@ -488,6 +498,30 @@ public sealed class TreemapRenderer : IDisposable
     /// </summary>
     private string FitLabel(string text, RenderState state, ref float fontSize, float maxWidth)
     {
+        LabelKey key = new(text, fontSize, state.MinFontSize, maxWidth);
+        if (!_fittedLabels.TryGetValue(key, out FittedLabel fitted))
+        {
+            string label = MeasureFit(text, state, ref fontSize, maxWidth);
+            fitted = new FittedLabel(label, fontSize);
+
+            if (_fittedLabels.Count >= MaxFittedLabels)
+            {
+                _fittedLabels.Clear();
+            }
+
+            _fittedLabels.Add(key, fitted);
+        }
+
+        fontSize = fitted.FontSize;
+        return fitted.Text;
+    }
+
+    private readonly record struct LabelKey(string Text, float FontSize, float MinFontSize, float MaxWidth);
+
+    private readonly record struct FittedLabel(string Text, float FontSize);
+
+    private string MeasureFit(string text, RenderState state, ref float fontSize, float maxWidth)
+    {
         ConfigureFont(state, fontSize);
 
         if (_font.MeasureText(text, _textPaint) <= maxWidth)
@@ -510,16 +544,26 @@ public sealed class TreemapRenderer : IDisposable
         ConfigureFont(state, state.MinFontSize);
         fontSize = state.MinFontSize;
 
-        for (int len = text.Length - 1; len > 0; len--)
+        // Width grows with length, so the longest prefix that fits is found by bisection.
+        string best = string.Empty;
+        int low = 1;
+        int high = text.Length - 1;
+        while (low <= high)
         {
-            string candidate = string.Concat(text.AsSpan(0, len), "…");
+            int length = low + ((high - low) / 2);
+            string candidate = string.Concat(text.AsSpan(0, length), "…");
             if (_font.MeasureText(candidate, _textPaint) <= maxWidth)
             {
-                return candidate;
+                best = candidate;
+                low = length + 1;
+            }
+            else
+            {
+                high = length - 1;
             }
         }
 
-        return string.Empty;
+        return best;
     }
 
     private void ConfigureFont(RenderState state, float size)
