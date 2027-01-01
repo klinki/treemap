@@ -194,8 +194,9 @@ runs the regular scan with an explanation. Pass `--no-elevation` to disable the
 automatic restart; an elevated child started this way does not inherit the bounded
 runner's limits.
 
-The default limits are two directory workers, directory depth 256, and 200 retained
-diagnostics. There is no default entry-count or memory limit. Callers can set
+The default limits are four directory workers, directory depth 256, and 200 retained
+diagnostics. Four workers suit solid-state storage; set `MaxParallelism` to 1 or 2
+for a mechanical disk. There is no default entry-count or memory limit. Callers can set
 `MaxEntries` or `MemoryBudgetBytes` explicitly. A requested memory budget estimates
 file nodes, basenames, folders, diagnostics, backend workspace, and snapshot
 construction. Discovery stops before accepting an entry that exceeds it and
@@ -205,10 +206,10 @@ and system entries are included unless
 never followed; a link selected as the root is rejected.
 
 The in-memory tree stores basenames and shares immutable file nodes across previews.
-Finalization releases working dictionaries as it freezes folders. Snapshot lookups
 A rescan takes node ids from the previous tree, so a scanner keeps its last result
 alive until the next one finishes. Names that differ only in case are separate
 entries on every platform, as in a case-sensitive Windows directory.
+Finalization releases working dictionaries as it freezes folders. Snapshot lookups
 use compact pages for dense IDs and a dictionary for sparse IDs. Large scans slow
 previews to reduce allocation pressure. If an intermediate preview runs out of
 memory before publication, previews pause and enumeration continues toward the

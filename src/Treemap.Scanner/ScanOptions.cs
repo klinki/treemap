@@ -35,10 +35,10 @@ public sealed record ScanOptions
 
     /// <summary>
     /// Concurrent directory enumerations in the portable backend, from 1 to
-    /// <see cref="MaxParallelismHardLimit"/>. Defaults to 2: mechanical storage prefers few
-    /// streams, and the work is IO-bound rather than CPU-bound.
+    /// <see cref="MaxParallelismHardLimit"/>. Defaults to 4, which solid-state
+    /// storage keeps up with. Mechanical storage prefers fewer streams: pass 1 or 2 there.
     /// </summary>
-    public int MaxParallelism { get; init; } = 2;
+    public int MaxParallelism { get; init; } = 4;
 
     /// <summary>
     /// Deepest directory level to descend into, where the scan root itself is 0. Must be
