@@ -44,7 +44,7 @@ internal sealed class ScanShell : Form
     private readonly Button _browseButton = new() { Text = "Browse...", AutoSize = true };
     private readonly ComboBox _volumeBox = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 260 };
     private readonly Button _refreshButton = new() { Text = "Volumes", AutoSize = true };
-    private readonly ComboBox _threadsBox = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 120 };
+    private readonly ComboBox _threadsBox = new() { DropDownStyle = ComboBoxStyle.DropDownList };
     private readonly ToolTip _toolTip = new();
     private readonly Button _scanButton = new() { Text = "Scan", AutoSize = true };
     private readonly Button _cancelButton = new() { Text = "Cancel", AutoSize = true, Enabled = false };
@@ -287,6 +287,9 @@ internal sealed class ScanShell : Form
         }
 
         _threadsBox.SelectedIndex = _options.MaxParallelism - 1;
+        _threadsBox.FontChanged += (_, _) => FitThreadsWidth();
+        _threadsBox.DpiChangedAfterParent += (_, _) => FitThreadsWidth();
+        FitThreadsWidth();
         _toolTip.SetToolTip(
             _threadsBox,
             "Folders read at once. Use 1 or 2 for a mechanical hard disk, 4 for an SSD.\n"
@@ -737,6 +740,21 @@ internal sealed class ScanShell : Form
         ScanOptions options,
         CancellationToken cancellationToken)
         => NtfsAccessProbe.Check(rootPath, options, cancellationToken);
+
+    /// <summary>A drop-down does not size itself, so its text would be cut off at higher scaling.</summary>
+    private void FitThreadsWidth()
+    {
+        int text = 0;
+        foreach (object item in _threadsBox.Items)
+        {
+            text = Math.Max(text, TextRenderer.MeasureText(item.ToString(), _threadsBox.Font).Width);
+        }
+
+        // Room for the arrow button plus the borders and text margins around it.
+        int chrome = SystemInformation.GetVerticalScrollBarWidthForDpi(_threadsBox.DeviceDpi)
+            + _threadsBox.LogicalToDeviceUnits(10);
+        _threadsBox.Width = text + chrome;
+    }
 
     private void OnScanThreadsSelected(object? sender, EventArgs e)
     {

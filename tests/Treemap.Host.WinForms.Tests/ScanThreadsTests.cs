@@ -46,6 +46,26 @@ public class ScanThreadsTests
         Assert.True(shell.ScanThreadsBox.Enabled);
     });
 
+    /// <summary>At 175% the text was cut off, because the box kept a fixed width.</summary>
+    [Theory]
+    [InlineData(9f)]
+    [InlineData(16f)]
+    public void TheBoxIsWideEnoughForItsText(float fontSize) => StaRunner.Run(() =>
+    {
+        using Font font = new("Segoe UI", fontSize);
+        using ScanShell shell = new();
+        _ = shell.Handle;
+        shell.Font = font;
+
+        ComboBox box = shell.ScanThreadsBox;
+        int arrow = SystemInformation.GetVerticalScrollBarWidthForDpi(box.DeviceDpi);
+        foreach (object item in box.Items)
+        {
+            int text = TextRenderer.MeasureText(item.ToString(), box.Font).Width;
+            Assert.True(box.Width >= text + arrow, $"'{item}' needs {text + arrow}, the box is {box.Width} wide.");
+        }
+    });
+
     [Fact]
     public void TheSettingRoundTripsThroughTheRegistry()
     {
