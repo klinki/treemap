@@ -82,6 +82,24 @@ public class DisplayScaleTests
         Assert.True(TreemapForm.HoverMayTakeFocus(null));
     });
 
+    /// <summary>At 175% a fixed minimum let the wrapped toolbar squeeze the map out.</summary>
+    [Theory]
+    [InlineData(96, 720, 480)]
+    [InlineData(168, 1260, 840)]
+    [InlineData(288, 1920, 1040)]
+    public void TheSmallestWindowGrowsWithTheScaleButFitsTheScreen(int dpi, int width, int height)
+        => Assert.Equal(new Size(width, height), ScanShell.MinimumSizeFor(dpi, new Size(1920, 1040)));
+
+    [Fact]
+    public void TheShellUsesTheSmallestSizeForItsDisplay() => StaRunner.Run(() =>
+    {
+        using ScanShell shell = new();
+        _ = shell.Handle;
+
+        Size area = Screen.FromHandle(shell.Handle).WorkingArea.Size;
+        Assert.Equal(ScanShell.MinimumSizeFor(shell.DeviceDpi, area), shell.MinimumSize);
+    });
+
     private static TreemapForm CreateForm()
     {
         SnapshotPublisher publisher = new(Trees.Folder(1, "empty"));

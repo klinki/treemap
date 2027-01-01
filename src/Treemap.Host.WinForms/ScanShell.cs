@@ -35,6 +35,11 @@ internal sealed class ScanShell : Form
     /// <summary>Label width kept free on each side when wrapping the status lines.</summary>
     private const int StatusMargin = 16;
 
+    /// <summary>The smallest window at 96 DPI; it leaves room for every control and the map.</summary>
+    private static readonly Size LogicalMinimumSize = new(720, 480);
+
+    private const int WmDpiChanged = 0x02E0;
+
     private static TreemapNode PlaceholderRoot()
         => TreemapNode.Create(RootId, "Nothing scanned yet", NodeKind.Folder, 0, 0, 0);
 
@@ -156,7 +161,7 @@ internal sealed class ScanShell : Form
     {
         Text = "Treemap";
         ClientSize = new Size(1100, 680);
-        MinimumSize = new Size(720, 480);
+        MinimumSize = MinimumSizeFor(DeviceDpi, Screen.PrimaryScreen?.WorkingArea.Size);
         StartPosition = FormStartPosition.CenterScreen;
         BackColor = SystemColors.Control;
 
@@ -392,6 +397,46 @@ internal sealed class ScanShell : Form
         }
 
         FitStatusWidth();
+    }
+
+    /// <summary>
+    /// The smallest window for a display. Controls grow with the scaling, so the window has
+    /// to as well, or the wrapped toolbar leaves no room for the map. Never larger than the
+    /// screen's working area.
+    /// </summary>
+    internal static Size MinimumSizeFor(int dpi, Size? workingArea)
+    {
+        int width = LogicalMinimumSize.Width * dpi / 96;
+        int height = LogicalMinimumSize.Height * dpi / 96;
+
+        return workingArea is { } area
+            ? new Size(Math.Min(width, area.Width), Math.Min(height, area.Height))
+            : new Size(width, height);
+    }
+
+    private void ApplyMinimumSize()
+        => MinimumSize = MinimumSizeFor(DeviceDpi, Screen.FromHandle(Handle).WorkingArea.Size);
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        ApplyMinimumSize();
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg != WmDpiChanged)
+        {
+            base.WndProc(ref m);
+            return;
+        }
+
+        // Windows suggests new bounds with this message. The old minimum would stop the
+        // window shrinking to them, and WinForms may scale a minimum itself, so there is
+        // none until the move is done.
+        MinimumSize = Size.Empty;
+        base.WndProc(ref m);
+        ApplyMinimumSize();
     }
 
     private void FitStatusWidth()
