@@ -39,7 +39,7 @@ internal sealed class ScanShell : Form
     private const int StatusMargin = 16;
 
     private static TreemapNode PlaceholderRoot()
-        => TreemapNode.Create(RootId, "Nothing scanned yet", NodeKind.Folder, 0, 0, null, 0);
+        => TreemapNode.Create(RootId, "Nothing scanned yet", NodeKind.Folder, 0, 0, 0);
 
     private readonly SnapshotPublisher _publisher = new(PlaceholderRoot());
     private readonly TreemapForm _view;

@@ -390,7 +390,7 @@ public sealed class FileSystemScanner
             // Only now does this build become the identity the next scan starts from. A
             // cancelled or failed scan aborts its build instead, so a half-read tree cannot
             // overwrite the mapping the last good tree established.
-            _ids.Commit();
+            _ids.Commit(root);
 
             return new ScanResult
             {
@@ -525,7 +525,6 @@ public sealed class FileSystemScanner
             root.Kind,
             root.LogicalSize,
             SaturatingAdd(SaturatingAdd(root.PhysicalSize, freeSpace), unknownSpace),
-            root.LastWriteTime,
             root.ColorGroup,
             children);
     }

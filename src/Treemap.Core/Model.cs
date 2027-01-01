@@ -60,8 +60,6 @@ public sealed class TreemapNode
     /// </summary>
     public bool HasExplicitLayoutWeight { get; }
 
-    public DateTimeOffset? LastWriteTime { get; }
-
     /// <summary>Index into the colour table. Grouped by file type by convention.</summary>
     public int ColorGroup { get; }
 
@@ -76,7 +74,6 @@ public sealed class TreemapNode
         NodeKind kind,
         long logicalSize,
         long physicalSize,
-        DateTimeOffset? lastWriteTime,
         int colorGroup,
         IReadOnlyList<TreemapNode> children,
         long layoutSize,
@@ -87,7 +84,6 @@ public sealed class TreemapNode
         Kind = kind;
         LogicalSize = logicalSize;
         PhysicalSize = physicalSize;
-        LastWriteTime = lastWriteTime;
         ColorGroup = colorGroup;
         Children = children;
         LayoutSize = layoutSize;
@@ -111,7 +107,6 @@ public sealed class TreemapNode
         NodeKind kind = NodeKind.File,
         long logicalSize = 0,
         long physicalSize = 0,
-        DateTimeOffset? lastWriteTime = null,
         int colorGroup = 0,
         IReadOnlyList<TreemapNode>? children = null,
         long? layoutWeight = null)
@@ -168,7 +163,7 @@ public sealed class TreemapNode
             hasExplicit = false;
         }
 
-        return new TreemapNode(id, name, kind, logicalSize, physicalSize, lastWriteTime, colorGroup, kids, weight, hasExplicit);
+        return new TreemapNode(id, name, kind, logicalSize, physicalSize, colorGroup, kids, weight, hasExplicit);
     }
 
     /// <summary>
@@ -318,7 +313,7 @@ public sealed class TreemapNode
 
         return new TreemapNode(
             node.Id, node.Name, node.Kind, logical, physical,
-            node.LastWriteTime, node.ColorGroup, rebuiltChildren ?? node.Children, weight, hasExplicit);
+            node.ColorGroup, rebuiltChildren ?? node.Children, weight, hasExplicit);
     }
 
     public override string ToString() => $"{Kind} '{Name}' ({LayoutSize} bytes)";

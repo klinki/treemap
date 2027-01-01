@@ -22,7 +22,14 @@ namespace Treemap.Scanning;
 /// <para>
 /// A build becomes the committed map only once a result exists, so a cancelled or failed
 /// scan cannot rewrite the identity of the tree the user is looking at. The scan root is
-/// id 1 and is in neither map; keys use <see cref="ScanPath.NameComparer"/>.
+/// id 1 and is never looked up.
+/// </para>
+///
+/// <para>
+/// <b>No per-path table.</b> A scanned entry finds its previous id in the last accepted
+/// tree itself: every node there already holds its name and id, and its children are
+/// sorted. The string maps below only serve the legacy absolute-path mode, the legacy
+/// builder and the two synthetic space blocks.
 /// </para>
 ///
 /// <para>
@@ -54,13 +61,13 @@ internal sealed class ScanIdMap
     private string? _pendingRoot;
 
     /// <summary>
-    /// Hierarchical identities for the incremental tree: (parentId, basename) instead of
-    /// whole below-root paths, so no full path string is retained per file. Shares
-    /// <see cref="_nextId"/> with the legacy string maps; both modes commit/abort together.
-    /// Keys hold the basename reference shared with the tree node, never a joined path.
+    /// The last accepted tree, which is also the previous id of every path in it. Shared
+    /// with the published snapshot, so remembering it costs nothing while it is on screen.
     /// </summary>
-    private Dictionary<ChildKey, int>? _pendingChildren;
-    private Dictionary<ChildKey, int> _committedChildren = new(ChildKey.Comparer);
+    private TreemapNode? _committedTree;
+
+    /// <summary>The committed tree when the open build may reuse its ids, otherwise null.</summary>
+    private TreemapNode? _pendingPrior;
 
     // Ids 0 and 1 belong to the root, which is not in the map, so the first reserved id
     // is 2. Numbers are never reused: a path that disappears and comes back is a new
@@ -82,35 +89,44 @@ internal sealed class ScanIdMap
                 : _committedRoot is not null && string.Equals(_committedRoot, root, ScanPath.NameComparison);
             _pending = new Dictionary<string, int>(match ? _committed.Count + 64 : 64, ScanPath.NameComparer);
             _pendingRoot = root;
-            // Scoped builds reserve hierarchical (parentId, basename) ids plus the two
-            // synthetic space ids (string map); legacy builds need no child map. A rescan
-            // peak holds the committed maps plus the growing pending ones (about 2x ids)
-            // until commit replaces them; the memory estimate accounts for both.
-            _pendingChildren = root is null
-                ? null
-                : new Dictionary<ChildKey, int>(
-                    match ? _committedChildren.Count + 64 : 64, ChildKey.Comparer);
+            _pendingPrior = match && root is not null ? _committedTree : null;
         }
     }
 
-    /// <summary>Promotes the current build. Call only once a result exists.</summary>
-    public void Commit()
+    /// <summary>
+    /// The tree whose ids the open build may reuse: the last accepted tree of the same
+    /// scan root, or null for a first scan or another root.
+    /// </summary>
+    public TreemapNode? PriorRoot
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _pendingPrior;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Promotes the current build. Call only once a result exists. <paramref name="tree"/>
+    /// is that result's root; the next build of the same root takes its ids from it.
+    /// </summary>
+    public void Commit(TreemapNode? tree = null)
     {
         lock (_gate)
         {
-            if (_pending is not null)
+            if (_pending is null)
             {
-                _committed = _pending;
-                _committedRoot = _pendingRoot;
-                _pending = null;
-                _pendingRoot = null;
+                return;
             }
 
-            if (_pendingChildren is not null)
-            {
-                _committedChildren = _pendingChildren;
-                _pendingChildren = null;
-            }
+            _committed = _pending;
+            _committedRoot = _pendingRoot;
+            _committedTree = tree;
+            _pending = null;
+            _pendingRoot = null;
+            _pendingPrior = null;
         }
     }
 
@@ -124,7 +140,7 @@ internal sealed class ScanIdMap
         {
             _pending = null;
             _pendingRoot = null;
-            _pendingChildren = null;
+            _pendingPrior = null;
         }
     }
 
@@ -169,7 +185,7 @@ internal sealed class ScanIdMap
     }
 
     // Caller holds the gate. Reuses the pending id, else the committed one when allowed,
-    // else mints a fresh id. Never clamps: a saturated id would alias later nodes.
+    // else mints a fresh id.
     private int ReserveLocked(string key, bool reuseCommitted)
     {
         Dictionary<string, int> pending = _pending!;
@@ -180,13 +196,7 @@ internal sealed class ScanIdMap
             return id;
         }
 
-        if (_nextId >= int.MaxValue)
-        {
-            throw new InvalidOperationException(
-                "Node id space exhausted. This scanner instance has seen more distinct paths than a 32-bit id can address; create a new FileSystemScanner.");
-        }
-
-        id = (int)_nextId++;
+        id = MintLocked();
         pending[key] = id;
         return id;
     }
@@ -227,124 +237,78 @@ internal sealed class ScanIdMap
     public int ReserveUnknownSpaceScoped() => ReserveRelative("\0#unknown-space");
 
     /// <summary>
-    /// Returns the id bound to (<paramref name="parentId"/>, <paramref name="name"/>) for the
-    /// incremental tree. No joined path is built or retained: siblings share nothing but
-    /// their parent's id. Case follows <see cref="ScanPath.NameComparer"/>, so Windows
-    /// aliases agree and Unix siblings stay distinct. Committed ids are reused only for the
-    /// same scoped root, like <see cref="ReserveRelative(string)"/>.
-    /// The caller must pass the same basename reference it stores on the node so the map
-    /// shares it instead of copying.
+    /// Returns an id for a name the caller has not seen in its folder yet: the one it had
+    /// in the last accepted tree, or a fresh one. Names match exactly, so names differing
+    /// only in case are separate entries, as they are on a case-sensitive directory.
+    /// The caller keeps the id for as long as it keeps the entry; asking again for a name
+    /// that is not in the last accepted tree mints another id.
     /// </summary>
+    /// <param name="priorParent">The folder's node in the last accepted tree, if it was there.</param>
+    /// <param name="name">Basename of the entry.</param>
+    /// <param name="prior">The entry's own node in the last accepted tree, or null.</param>
     /// <exception cref="InvalidOperationException">No scoped build is open, or the 32-bit id space is exhausted.</exception>
-    public int ReserveChild(int parentId, string name)
+    public int ReserveChild(TreemapNode? priorParent, string name, out TreemapNode? prior)
     {
         ArgumentNullException.ThrowIfNull(name);
-        ChildKey key = new(parentId, name);
+        prior = priorParent is null ? null : FindChild(priorParent, name);
+
         lock (_gate)
         {
-            Dictionary<ChildKey, int>? pending = _pendingChildren;
-            string? pendingRoot = _pendingRoot;
-            if (pending is null || pendingRoot is null)
+            if (_pending is null || _pendingRoot is null)
             {
                 throw new InvalidOperationException("No scan build is open.");
             }
 
-            if (pending.TryGetValue(key, out int id))
-            {
-                return id;
-            }
-
-            bool reuse = _committedRoot is not null
-                && string.Equals(_committedRoot, pendingRoot, ScanPath.NameComparison);
-            if (reuse && _committedChildren.TryGetValue(key, out id))
-            {
-                pending[key] = id;
-                return id;
-            }
-
-            if (_nextId >= int.MaxValue)
-            {
-                throw new InvalidOperationException(
-                    "Node id space exhausted. This scanner instance has seen more distinct paths than a 32-bit id can address; create a new FileSystemScanner.");
-            }
-
-            id = (int)_nextId++;
-            pending[key] = id;
-            return id;
+            return prior?.Id ?? MintLocked();
         }
     }
 
     /// <summary>
-    /// Forgets every pending reservation strictly below <paramref name="folderId"/>.
-    /// The folder's own (parentId, basename) key stays: a file replacing a folder reuses
-    /// it for the new leaf. Only the pending map is touched, so an aborted scan keeps
-    /// its committed ids. Called when a file entry replaces a subfolder that already
-    /// holds children (contradictory scripted order; real backends never emit it), so a
-    /// path absent from the returned tree gets a fresh id when it returns instead of
-    /// lingering through the commit into one extra accepted rescan.
-    /// Rare path; a linear pass per level is fine.
+    /// Binary search over a built folder. Builds sort children by ordinal name; only the
+    /// root may carry synthetic space blocks, and those trail the sorted entries.
     /// </summary>
-    public void ForgetSubtree(int folderId)
+    private static TreemapNode? FindChild(TreemapNode parent, string name)
     {
-        lock (_gate)
+        IReadOnlyList<TreemapNode> children = parent.Children;
+        int high = children.Count - 1;
+        while (high >= 0 && children[high].IsSpace)
         {
-            Dictionary<ChildKey, int>? pending = _pendingChildren;
-            if (pending is null || pending.Count == 0)
-            {
-                return;
-            }
-
-            HashSet<int> condemned = [folderId];
-            bool removed;
-            do
-            {
-                removed = false;
-                List<ChildKey> dead = [];
-                foreach (var entry in pending)
-                {
-                    if (condemned.Contains(entry.Key.ParentId))
-                    {
-                        dead.Add(entry.Key);
-                    }
-                }
-
-                foreach (ChildKey key in dead)
-                {
-                    if (pending.Remove(key, out int childId))
-                    {
-                        condemned.Add(childId);
-                        removed = true;
-                    }
-                }
-            }
-            while (removed);
+            high--;
         }
+
+        int low = 0;
+        while (low <= high)
+        {
+            int middle = low + ((high - low) / 2);
+            TreemapNode candidate = children[middle];
+            int order = string.CompareOrdinal(candidate.Name, name);
+            if (order == 0)
+            {
+                return candidate;
+            }
+
+            if (order < 0)
+            {
+                low = middle + 1;
+            }
+            else
+            {
+                high = middle - 1;
+            }
+        }
+
+        return null;
     }
 
-    /// <summary>
-    /// Hierarchical identity key. Equality folds basename case per platform; the parent id
-    /// keeps same-named files in different folders distinct without any path string.
-    /// </summary>
-    private readonly struct ChildKey(int parentId, string name) : IEquatable<ChildKey>
+    // Caller holds the gate. Never clamps: a saturated id would alias later nodes.
+    private int MintLocked()
     {
-        public static readonly IEqualityComparer<ChildKey> Comparer = new ChildKeyComparer();
-
-        public readonly int ParentId = parentId;
-        public readonly string Name = name;
-
-        public bool Equals(ChildKey other)
-            => ParentId == other.ParentId && ScanPath.NameComparer.Equals(Name, other.Name);
-
-        public override bool Equals(object? obj) => obj is ChildKey other && Equals(other);
-
-        public override int GetHashCode()
-            => HashCode.Combine(ParentId, ScanPath.NameComparer.GetHashCode(Name));
-
-        private sealed class ChildKeyComparer : IEqualityComparer<ChildKey>
+        if (_nextId >= int.MaxValue)
         {
-            public bool Equals(ChildKey x, ChildKey y) => x.Equals(y);
-
-            public int GetHashCode(ChildKey obj) => obj.GetHashCode();
+            throw new InvalidOperationException(
+                "Node id space exhausted. This scanner instance has seen more distinct paths than a 32-bit id can address; create a new FileSystemScanner.");
         }
+
+        return (int)_nextId++;
     }
 }

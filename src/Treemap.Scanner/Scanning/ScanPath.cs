@@ -14,7 +14,14 @@ internal static class ScanPath
         ? [Path.DirectorySeparatorChar]
         : [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar];
 
-    /// <summary>Comparer for sibling names and for the scanner's path-to-id map.</summary>
+    /// <summary>
+    /// Comparer for names inside one folder. Exact on every platform: names come from the
+    /// filesystem, and a case-sensitive directory on Windows can hold both
+    /// <c>Makefile</c> and <c>makefile</c>, which must not replace each other.
+    /// </summary>
+    public static StringComparer SiblingComparer => StringComparer.Ordinal;
+
+    /// <summary>Comparer for whole paths the caller may have typed.</summary>
     public static StringComparer NameComparer { get; } = OperatingSystem.IsWindows()
         ? StringComparer.OrdinalIgnoreCase
         : StringComparer.Ordinal;

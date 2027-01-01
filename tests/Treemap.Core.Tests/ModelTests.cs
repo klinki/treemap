@@ -29,7 +29,7 @@ public class ModelTests
     public void CreateCopiesTheCallerList()
     {
         List<TreemapNode> staging = new() { TreeBuilder.File(2, "a", 100) };
-        TreemapNode root = TreemapNode.Create(1, "root", NodeKind.Folder, 0, 0, null, 0, staging);
+        TreemapNode root = TreemapNode.Create(1, "root", NodeKind.Folder, 0, 0, 0, staging);
 
         // A scanner appends to the live list as the walk proceeds.
         staging.Add(TreeBuilder.File(3, "b", 7));
@@ -151,9 +151,9 @@ public class ModelTests
     public void AggregationRebuildsOnlyNodesWhoseTotalsWereStale()
     {
         TreemapNode leaf = TreeBuilder.File(3, "leaf", 100);
-        TreemapNode folder = TreemapNode.Create(2, "folder", NodeKind.Folder, 50, 50, null, 0,
+        TreemapNode folder = TreemapNode.Create(2, "folder", NodeKind.Folder, 50, 50, 0,
             new List<TreemapNode> { leaf });
-        TreemapNode drive = TreemapNode.Create(1, "drive", NodeKind.Drive, 50, 50, null, 0,
+        TreemapNode drive = TreemapNode.Create(1, "drive", NodeKind.Drive, 50, 50, 0,
             new List<TreemapNode> { folder });
 
         TreemapNode aggregated = TreemapNode.WithAggregatedSizes(drive);
@@ -174,10 +174,10 @@ public class ModelTests
     public void AggregationLeavesConsistentSiblingsAlone()
     {
         TreemapNode untouched = TreeBuilder.Folder(50, "untouched", TreeBuilder.File(51, "x", 100));
-        TreemapNode stale = TreemapNode.Create(2, "stale", NodeKind.Folder, 5, 5, null, 0,
+        TreemapNode stale = TreemapNode.Create(2, "stale", NodeKind.Folder, 5, 5, 0,
             new List<TreemapNode> { TreeBuilder.File(3, "inner", 300) });
 
-        TreemapNode root = TreemapNode.Create(1, "root", NodeKind.Drive, 0, 0, null, 0,
+        TreemapNode root = TreemapNode.Create(1, "root", NodeKind.Drive, 0, 0, 0,
             new List<TreemapNode> { stale, untouched });
 
         TreemapNode aggregated = TreemapNode.WithAggregatedSizes(root);
@@ -197,7 +197,7 @@ public class ModelTests
     [Fact]
     public void RebuildingChildrenStillYieldsAReadOnlyList()
     {
-        TreemapNode stale = TreemapNode.Create(2, "stale", NodeKind.Folder, 5, 5, null, 0,
+        TreemapNode stale = TreemapNode.Create(2, "stale", NodeKind.Folder, 5, 5, 0,
             new List<TreemapNode> { TreeBuilder.File(3, "inner", 300) });
 
         TreemapNode root = TreeBuilder.Folder(1, "root", stale);

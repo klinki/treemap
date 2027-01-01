@@ -26,19 +26,15 @@ public class ScanAttachedTreeTests
     };
 
     [Fact]
-    public async Task FolderAndFileTimestampsSurviveTheScan()
+    public async Task FolderEntryIsNotNestedUnderItself()
     {
-        DateTimeOffset folderTime = new(2024, 5, 6, 7, 8, 9, TimeSpan.Zero);
-        DateTimeOffset fileTime = new(2023, 1, 2, 3, 4, 5, TimeSpan.Zero);
         ScriptedBackend backend = new(ScanBackend.Portable);
-        backend.Entries.Add(new ScanEntry("docs", NodeKind.Folder, 0, 0, folderTime));
-        backend.Entries.Add(new ScanEntry(Path.Combine("docs", "a.txt"), NodeKind.File, 10, 10, fileTime));
+        backend.Entries.Add(new ScanEntry("docs", NodeKind.Folder, 0, 0));
+        backend.Entries.Add(new ScanEntry(Path.Combine("docs", "a.txt"), NodeKind.File, 10, 10));
 
         ScanResult result = await new FileSystemScanner(backend, null)
-            .ScanAsync(FakeRoot(nameof(FolderAndFileTimestampsSurviveTheScan)), options: TestOptions.Verbose());
+            .ScanAsync(FakeRoot(nameof(FolderEntryIsNotNestedUnderItself)), options: TestOptions.Verbose());
 
-        Assert.Equal(folderTime, TreeAssert.Find(result.Root, "docs")!.LastWriteTime);
-        Assert.Equal(fileTime, TreeAssert.Find(result.Root, "docs", "a.txt")!.LastWriteTime);
         // No docs/docs duplication: the folder leaf is mutated once, never nested.
         TreemapNode docs = TreeAssert.Find(result.Root, "docs")!;
         Assert.Single(result.Root.Children);
@@ -50,19 +46,17 @@ public class ScanAttachedTreeTests
     }
 
     [Fact]
-    public async Task ChildBeforeParentKeepsStructureAndFolderTimestamp()
+    public async Task ChildBeforeParentKeepsStructure()
     {
-        DateTimeOffset folderTime = new(2024, 2, 3, 4, 5, 6, TimeSpan.Zero);
         ScriptedBackend backend = new(ScanBackend.Portable);
-        backend.Entries.Add(new ScanEntry(Path.Combine("sub", "inner.txt"), NodeKind.File, 100, 100, null));
-        backend.Entries.Add(new ScanEntry("sub", NodeKind.Folder, 0, 0, folderTime));
+        backend.Entries.Add(new ScanEntry(Path.Combine("sub", "inner.txt"), NodeKind.File, 100, 100));
+        backend.Entries.Add(new ScanEntry("sub", NodeKind.Folder, 0, 0));
 
         ScanResult result = await new FileSystemScanner(backend, null)
-            .ScanAsync(FakeRoot(nameof(ChildBeforeParentKeepsStructureAndFolderTimestamp)), options: TestOptions.Verbose());
+            .ScanAsync(FakeRoot(nameof(ChildBeforeParentKeepsStructure)), options: TestOptions.Verbose());
 
         TreemapNode sub = TreeAssert.Find(result.Root, "sub")!;
         Assert.Equal(NodeKind.Folder, sub.Kind);
-        Assert.Equal(folderTime, sub.LastWriteTime);
         Assert.NotNull(TreeAssert.Find(result.Root, "sub", "inner.txt"));
         // Inferred parent promoted in place: no sub/sub, root holds one child.
         Assert.Single(result.Root.Children);
@@ -75,8 +69,8 @@ public class ScanAttachedTreeTests
     public async Task DuplicateFileLastWinsButCountsBothEmissions()
     {
         ScriptedBackend backend = new(ScanBackend.Portable);
-        backend.Entries.Add(new ScanEntry("same.txt", NodeKind.File, 10, 10, null));
-        backend.Entries.Add(new ScanEntry("same.txt", NodeKind.File, 99, 99, null));
+        backend.Entries.Add(new ScanEntry("same.txt", NodeKind.File, 10, 10));
+        backend.Entries.Add(new ScanEntry("same.txt", NodeKind.File, 99, 99));
 
         ScanResult result = await new FileSystemScanner(backend, null)
             .ScanAsync(FakeRoot(nameof(DuplicateFileLastWinsButCountsBothEmissions)), options: TestOptions.Verbose());
@@ -90,19 +84,16 @@ public class ScanAttachedTreeTests
     }
 
     [Fact]
-    public async Task DuplicateFolderEmissionUpdatesTimestampLastWins()
+    public async Task DuplicateFolderEmissionKeepsOneFolder()
     {
-        DateTimeOffset first = new(2024, 1, 1, 0, 0, 0, TimeSpan.Zero);
-        DateTimeOffset second = new(2024, 6, 1, 0, 0, 0, TimeSpan.Zero);
         ScriptedBackend backend = new(ScanBackend.Portable);
-        backend.Entries.Add(new ScanEntry("docs", NodeKind.Folder, 0, 0, first));
-        backend.Entries.Add(new ScanEntry("docs", NodeKind.Folder, 0, 0, second));
+        backend.Entries.Add(new ScanEntry("docs", NodeKind.Folder, 0, 0));
+        backend.Entries.Add(new ScanEntry("docs", NodeKind.Folder, 0, 0));
 
         ScanResult result = await new FileSystemScanner(backend, null)
-            .ScanAsync(FakeRoot(nameof(DuplicateFolderEmissionUpdatesTimestampLastWins)), options: TestOptions.Verbose());
+            .ScanAsync(FakeRoot(nameof(DuplicateFolderEmissionKeepsOneFolder)), options: TestOptions.Verbose());
 
         Assert.Equal(2, result.DirectoryCount);
-        Assert.Equal(second, TreeAssert.Find(result.Root, "docs")!.LastWriteTime);
         // Duplicate explicit emission updates in place: still one folder, no nesting.
         Assert.Single(result.Root.Children);
         Assert.Empty(TreeAssert.Find(result.Root, "docs")!.Children);
@@ -113,8 +104,8 @@ public class ScanAttachedTreeTests
     public async Task FolderEntryAfterFileReplacesIt_LikeLegacyBuilder()
     {
         ScriptedBackend backend = new(ScanBackend.Portable);
-        backend.Entries.Add(new ScanEntry("swap", NodeKind.File, 50, 50, null));
-        backend.Entries.Add(new ScanEntry("swap", NodeKind.Folder, 0, 0, null));
+        backend.Entries.Add(new ScanEntry("swap", NodeKind.File, 50, 50));
+        backend.Entries.Add(new ScanEntry("swap", NodeKind.Folder, 0, 0));
 
         ScanResult result = await new FileSystemScanner(backend, null)
             .ScanAsync(FakeRoot(nameof(FolderEntryAfterFileReplacesIt_LikeLegacyBuilder)), options: TestOptions.Verbose());
@@ -130,9 +121,9 @@ public class ScanAttachedTreeTests
     public async Task FileEntryAfterFolderReplacesIt_LikeLegacyBuilder()
     {
         ScriptedBackend backend = new(ScanBackend.Portable);
-        backend.Entries.Add(new ScanEntry("swap", NodeKind.Folder, 0, 0, null));
-        backend.Entries.Add(new ScanEntry(Path.Combine("swap", "inner.txt"), NodeKind.File, 10, 10, null));
-        backend.Entries.Add(new ScanEntry("swap", NodeKind.File, 70, 70, null));
+        backend.Entries.Add(new ScanEntry("swap", NodeKind.Folder, 0, 0));
+        backend.Entries.Add(new ScanEntry(Path.Combine("swap", "inner.txt"), NodeKind.File, 10, 10));
+        backend.Entries.Add(new ScanEntry("swap", NodeKind.File, 70, 70));
 
         ScanResult result = await new FileSystemScanner(backend, null)
             .ScanAsync(FakeRoot(nameof(FileEntryAfterFolderReplacesIt_LikeLegacyBuilder)), options: TestOptions.Verbose());
@@ -146,8 +137,8 @@ public class ScanAttachedTreeTests
     public async Task PathBlockedByAFileCountsButStaysOutOfTheTree()
     {
         ScriptedBackend backend = new(ScanBackend.Portable);
-        backend.Entries.Add(new ScanEntry("a", NodeKind.File, 10, 10, null));
-        backend.Entries.Add(new ScanEntry(Path.Combine("a", "b.txt"), NodeKind.File, 20, 20, null));
+        backend.Entries.Add(new ScanEntry("a", NodeKind.File, 10, 10));
+        backend.Entries.Add(new ScanEntry(Path.Combine("a", "b.txt"), NodeKind.File, 20, 20));
 
         ScanResult result = await new FileSystemScanner(backend, null)
             .ScanAsync(FakeRoot(nameof(PathBlockedByAFileCountsButStaysOutOfTheTree)), options: TestOptions.Verbose());
@@ -172,7 +163,7 @@ public class ScanAttachedTreeTests
 
         for (int i = 0; i < Count; i++)
         {
-            Assert.True(collector.TryAdd(Path.Combine("d", $"f{i:D3}.bin"), NodeKind.File, 100, 100, null));
+            Assert.True(collector.TryAdd(Path.Combine("d", $"f{i:D3}.bin"), NodeKind.File, 100, 100));
         }
 
         // The old per-sibling ancestor recharge would charge the folder 200 times and
@@ -182,29 +173,25 @@ public class ScanAttachedTreeTests
     }
 
     [Fact]
-    public void FrozenSnapshotKeepsOldFolderTimestampAfterUpdate()
+    public void RepeatedFolderEntryAfterACaptureStaysOneFolder()
     {
         ScanCollector collector = new(ScanOptions.Default, progress: null);
         ScanIdMap ids = new();
-        string root = FakeRoot(nameof(FrozenSnapshotKeepsOldFolderTimestampAfterUpdate));
+        string root = FakeRoot(nameof(RepeatedFolderEntryAfterACaptureStaysOneFolder));
         ids.BeginBuild(root);
         collector.AttachIds(ids);
 
-        DateTimeOffset first = new(2024, 1, 1, 0, 0, 0, TimeSpan.Zero);
-        DateTimeOffset second = new(2024, 6, 1, 0, 0, 0, TimeSpan.Zero);
-        Assert.True(collector.TryAdd("docs", NodeKind.Folder, 0, 0, first));
-        Assert.True(collector.TryAdd(Path.Combine("docs", "a.txt"), NodeKind.File, 10, 10, null));
+        Assert.True(collector.TryAdd("docs", NodeKind.Folder, 0, 0));
+        Assert.True(collector.TryAdd(Path.Combine("docs", "a.txt"), NodeKind.File, 10, 10));
 
         (ManagedScanTree.FolderSnapshot snap, _) = collector.CaptureTreeSnapshot();
 
-        Assert.True(collector.TryAdd("docs", NodeKind.Folder, 0, 0, second));
+        Assert.True(collector.TryAdd("docs", NodeKind.Folder, 0, 0));
 
         TreemapNode before = ScanCollector.BuildFromSnapshot(root, snap, CancellationToken.None);
         (ManagedScanTree.FolderSnapshot snap2, _) = collector.CaptureTreeSnapshot();
         TreemapNode after = ScanCollector.BuildFromSnapshot(root, snap2, CancellationToken.None);
 
-        Assert.Equal(first, TreeAssert.Find(before, "docs")!.LastWriteTime);
-        Assert.Equal(second, TreeAssert.Find(after, "docs")!.LastWriteTime);
         // The folder leaf was mutated once, never nested under itself.
         foreach (TreemapNode tree in new[] { before, after })
         {
@@ -223,10 +210,10 @@ public class ScanAttachedTreeTests
         ids.BeginBuild(root);
         collector.AttachIds(ids);
 
-        Assert.True(collector.TryAdd(Path.Combine("docs", "a.txt"), NodeKind.File, 10, 10, null));
+        Assert.True(collector.TryAdd(Path.Combine("docs", "a.txt"), NodeKind.File, 10, 10));
         (ManagedScanTree.FolderSnapshot first, _) = collector.CaptureTreeSnapshot();
 
-        Assert.True(collector.TryAdd(Path.Combine("docs", "b.txt"), NodeKind.File, 20, 20, null));
+        Assert.True(collector.TryAdd(Path.Combine("docs", "b.txt"), NodeKind.File, 20, 20));
         (ManagedScanTree.FolderSnapshot second, _) = collector.CaptureTreeSnapshot();
 
         TreemapNode preview = ScanCollector.BuildFromSnapshot(root, first, CancellationToken.None);
@@ -253,9 +240,9 @@ public class ScanAttachedTreeTests
         ids.BeginBuild(root);
         collector.AttachIds(ids);
 
-        Assert.True(collector.TryAdd("docs", NodeKind.Folder, 0, 0, null));
-        Assert.True(collector.TryAdd(Path.Combine("docs", "a.txt"), NodeKind.File, 10, 10, null));
-        Assert.True(collector.TryAdd(Path.Combine("docs", "b.txt"), NodeKind.File, 20, 20, null));
+        Assert.True(collector.TryAdd("docs", NodeKind.Folder, 0, 0));
+        Assert.True(collector.TryAdd(Path.Combine("docs", "a.txt"), NodeKind.File, 10, 10));
+        Assert.True(collector.TryAdd(Path.Combine("docs", "b.txt"), NodeKind.File, 20, 20));
 
         (ManagedScanTree.FolderSnapshot snap, long represented) = collector.CaptureTreeSnapshot();
         TreemapNode before = ScanCollector.BuildFromSnapshot(root, snap, CancellationToken.None);
@@ -290,8 +277,8 @@ public class ScanAttachedTreeTests
     {
         SnapshotPublisher publisher = TestPublisher.Empty();
         GatedBackend backend = new(ScanBackend.Portable);
-        backend.Entries.Add(new ScanEntry("early.txt", NodeKind.File, 100, 100, null));
-        backend.Entries.Add(new ScanEntry(Path.Combine("sub", "inner.txt"), NodeKind.File, 50, 50, null));
+        backend.Entries.Add(new ScanEntry("early.txt", NodeKind.File, 100, 100));
+        backend.Entries.Add(new ScanEntry(Path.Combine("sub", "inner.txt"), NodeKind.File, 50, 50));
 
         string root = FakeRoot(nameof(PreviewAndFinalShareFileIdentity_AndRescanKeepsIt));
         FileSystemScanner scanner = new(backend, null);
@@ -326,7 +313,7 @@ public class ScanAttachedTreeTests
     {
         SnapshotPublisher publisher = TestPublisher.Empty();
         GatedBackend backend = new(ScanBackend.Portable);
-        backend.Entries.Add(new ScanEntry("early.txt", NodeKind.File, 100, 100, null));
+        backend.Entries.Add(new ScanEntry("early.txt", NodeKind.File, 100, 100));
 
         string root = FakeRoot(nameof(CancelledScanAbortsIdentity_SameRootKeepsCommittedIds));
         FileSystemScanner scanner = new(backend, null);
@@ -367,9 +354,9 @@ public class ScanAttachedTreeTests
             Succeeds = false,
             FailureReason = "MFT unreadable",
         };
-        fast.Entries.Add(new ScanEntry("ghost.txt", NodeKind.File, 5000, 5000, null));
+        fast.Entries.Add(new ScanEntry("ghost.txt", NodeKind.File, 5000, 5000));
         ScriptedBackend portable = new(ScanBackend.Portable);
-        portable.Entries.Add(new ScanEntry("real.txt", NodeKind.File, 77, 77, null));
+        portable.Entries.Add(new ScanEntry("real.txt", NodeKind.File, 77, 77));
 
         FileSystemScanner scanner = new(portable, fast);
         ScanResult first = await scanner.ScanAsync(
@@ -384,7 +371,7 @@ public class ScanAttachedTreeTests
         // abandoned walk never published, so capture the ordering indirectly: the accepted
         // path keeps its id while the ghost gets a fresh one greater than any committed.
         fast.Entries.Clear();
-        portable.Entries.Add(new ScanEntry("ghost.txt", NodeKind.File, 5000, 5000, null));
+        portable.Entries.Add(new ScanEntry("ghost.txt", NodeKind.File, 5000, 5000));
         ScanResult second = await scanner.ScanAsync(
             root, options: TestOptions.Verbose(ScanBackendPreference.Auto));
 
@@ -408,13 +395,13 @@ public class ScanAttachedTreeTests
         // returned tree gets a fresh id when it returns.
         string root = FakeRoot(nameof(FolderChildReplacedByFileGetsFreshChildIdWhenRestored));
         ScriptedBackend backend = new(ScanBackend.Portable);
-        backend.Entries.Add(new ScanEntry("swap", NodeKind.Folder, 0, 0, null));
-        backend.Entries.Add(new ScanEntry(Path.Combine("swap", "inner.txt"), NodeKind.File, 10, 10, null));
+        backend.Entries.Add(new ScanEntry("swap", NodeKind.Folder, 0, 0));
+        backend.Entries.Add(new ScanEntry(Path.Combine("swap", "inner.txt"), NodeKind.File, 10, 10));
         FileSystemScanner scanner = new(backend, null);
         ScanResult original = await scanner.ScanAsync(root, options: TestOptions.Verbose());
         int originalChildId = TreeAssert.Find(original.Root, "swap", "inner.txt")!.Id;
 
-        backend.Entries.Add(new ScanEntry("swap", NodeKind.File, 70, 70, null));
+        backend.Entries.Add(new ScanEntry("swap", NodeKind.File, 70, 70));
         ScanResult replaced = await scanner.ScanAsync(root, options: TestOptions.Verbose());
 
         TreemapNode fileLeaf = Assert.Single(replaced.Root.Children);
@@ -422,8 +409,8 @@ public class ScanAttachedTreeTests
         int fileId = fileLeaf.Id;
 
         backend.Entries.Clear();
-        backend.Entries.Add(new ScanEntry("swap", NodeKind.Folder, 0, 0, null));
-        backend.Entries.Add(new ScanEntry(Path.Combine("swap", "inner.txt"), NodeKind.File, 10, 10, null));
+        backend.Entries.Add(new ScanEntry("swap", NodeKind.Folder, 0, 0));
+        backend.Entries.Add(new ScanEntry(Path.Combine("swap", "inner.txt"), NodeKind.File, 10, 10));
         ScanResult restored = await scanner.ScanAsync(root, options: TestOptions.Verbose());
 
         TreemapNode folder = TreeAssert.Find(restored.Root, "swap")!;
@@ -456,36 +443,112 @@ public class ScanAttachedTreeTests
         Assert.NotEqual(originalId, TreeAssert.Find(third.Root, "sub", "transient.txt")!.Id);
     }
 
+    /// <summary>A case-sensitive directory, on any platform, holds both as separate files.</summary>
     [Fact]
-    public void ChildKeyCaseFollowsPlatformRules()
+    public async Task NamesDifferingOnlyInCaseStaySeparate()
     {
-        ScanIdMap ids = new();
-        string root = FakeRoot(nameof(ChildKeyCaseFollowsPlatformRules));
-        ids.BeginBuild(root);
-        int parent = ids.ReserveChild(ScanIdMap.RootId, "sub");
-        int first = ids.ReserveChild(parent, "Mixed.txt");
-        int second = ids.ReserveChild(parent, "mixed.txt");
+        ScriptedBackend backend = new(ScanBackend.Portable);
+        backend.Entries.Add(new ScanEntry(Path.Combine("src", "Makefile"), NodeKind.File, 10, 10));
+        backend.Entries.Add(new ScanEntry(Path.Combine("src", "makefile"), NodeKind.File, 20, 20));
+        backend.Entries.Add(new ScanEntry(Path.Combine("SRC", "makefile"), NodeKind.File, 40, 40));
+        string root = FakeRoot(nameof(NamesDifferingOnlyInCaseStaySeparate));
+        FileSystemScanner scanner = new(backend, null);
 
-        if (OperatingSystem.IsWindows())
-        {
-            Assert.Equal(first, second);
-        }
-        else
-        {
-            Assert.NotEqual(first, second);
-        }
+        ScanResult result = await scanner.ScanAsync(root, options: TestOptions.Verbose());
+
+        Assert.Equal(2, result.Root.Children.Count);
+        Assert.Equal(70, result.TotalLogicalSize);
+        Assert.Equal(result.TotalLogicalSize, result.Root.LogicalSize);
+
+        ScanResult rescan = await scanner.ScanAsync(root, options: TestOptions.Verbose());
+        Assert.Equal(Ids(result.Root), Ids(rescan.Root));
     }
 
     [Fact]
-    public void SameBasenameUnderDifferentParentsGetsDifferentIds()
+    public async Task RescanKeepsIdsWhenEntriesComeAndGo()
     {
-        ScanIdMap ids = new();
-        string root = FakeRoot(nameof(SameBasenameUnderDifferentParentsGetsDifferentIds));
-        ids.BeginBuild(root);
-        int parentA = ids.ReserveChild(ScanIdMap.RootId, "a");
-        int parentB = ids.ReserveChild(ScanIdMap.RootId, "b");
+        ScriptedBackend backend = new(ScanBackend.Portable);
+        for (int i = 0; i < 300; i++)
+        {
+            backend.Entries.Add(new ScanEntry(Path.Combine($"d{i % 7}", $"f{i}.bin"), NodeKind.File, i, i));
+        }
 
-        Assert.NotEqual(ids.ReserveChild(parentA, "same.txt"), ids.ReserveChild(parentB, "same.txt"));
+        string root = FakeRoot(nameof(RescanKeepsIdsWhenEntriesComeAndGo));
+        FileSystemScanner scanner = new(backend, null);
+        Dictionary<string, int> before = Ids((await scanner.ScanAsync(root, options: TestOptions.Verbose())).Root);
+
+        backend.Entries.RemoveAll(entry => entry.LogicalSize % 3 == 0);
+        backend.Entries.Reverse();
+        backend.Entries.Add(new ScanEntry(Path.Combine("d0", "a-new.bin"), NodeKind.File, 1, 1));
+        backend.Entries.Add(new ScanEntry(Path.Combine("new", "z.bin"), NodeKind.File, 1, 1));
+        Dictionary<string, int> after = Ids((await scanner.ScanAsync(root, options: TestOptions.Verbose())).Root);
+
+        Assert.Equal(after.Count, after.Values.Distinct().Count());
+        int highest = before.Values.Max();
+        foreach ((string path, int id) in after)
+        {
+            if (before.TryGetValue(path, out int old))
+            {
+                Assert.Equal(old, id);
+            }
+            else
+            {
+                Assert.True(id > highest, $"'{path}' was handed the used id {id}.");
+            }
+        }
+    }
+
+    /// <summary>
+    /// The space blocks trail the root's sorted children, and one may share its name with a
+    /// real entry; neither may disturb the lookup of real entries.
+    /// </summary>
+    [Fact]
+    public async Task VolumeSpaceBlocksDoNotDisturbRescanIds()
+    {
+        ScriptedBackend backend = new(ScanBackend.Portable);
+        foreach (string name in new[] { "Alpha", "Free space", "Zulu", "zebra" })
+        {
+            backend.Entries.Add(new ScanEntry(name, NodeKind.File, 100, 100));
+        }
+
+        FileSystemScanner scanner = new(backend, null, _ => new VolumeSpaceInfo(10_000, 3_000));
+        string root = OperatingSystem.IsWindows() ? @"C:\" : "/";
+
+        ScanResult first = await scanner.ScanAsync(root, options: TestOptions.Verbose());
+        ScanResult second = await scanner.ScanAsync(root, options: TestOptions.Verbose());
+
+        Assert.Equal(6, first.Root.Children.Count);
+        Assert.Equal(6, first.Root.Children.Select(child => child.Id).Distinct().Count());
+        Assert.Equal(first.Root.Children.Select(child => child.Id), second.Root.Children.Select(child => child.Id));
+    }
+
+    [Fact]
+    public async Task AnotherRootNeverReusesIds()
+    {
+        ScriptedBackend backend = new(ScanBackend.Portable);
+        backend.Entries.Add(new ScanEntry("same.txt", NodeKind.File, 1, 1));
+        FileSystemScanner scanner = new(backend, null);
+
+        ScanResult first = await scanner.ScanAsync(FakeRoot("one"), options: TestOptions.Verbose());
+        ScanResult second = await scanner.ScanAsync(FakeRoot("two"), options: TestOptions.Verbose());
+
+        Assert.NotEqual(Assert.Single(first.Root.Children).Id, Assert.Single(second.Root.Children).Id);
+    }
+
+    private static Dictionary<string, int> Ids(TreemapNode root)
+    {
+        Dictionary<string, int> ids = new(StringComparer.Ordinal);
+        Collect(root, string.Empty);
+        return ids;
+
+        void Collect(TreemapNode node, string path)
+        {
+            ids.Add(path, node.Id);
+            foreach (TreemapNode child in node.Children)
+            {
+                Collect(child, path + "/" + child.Name);
+            }
+        }
     }
 
     private static async Task<TreemapSnapshot> WaitForPreviewAsync(SnapshotPublisher publisher, long versionBefore)
@@ -526,7 +589,7 @@ public class ScanAttachedTreeTests
             foreach (ScanEntry entry in Entries)
             {
                 request.CancellationToken.ThrowIfCancellationRequested();
-                if (!collector.TryAdd(entry.RelativePath, entry.Kind, entry.LogicalSize, entry.PhysicalSize, entry.LastWriteTime))
+                if (!collector.TryAdd(entry.RelativePath, entry.Kind, entry.LogicalSize, entry.PhysicalSize))
                 {
                     break;
                 }

@@ -12,16 +12,16 @@ namespace Treemap.Host.WinForms.Tests;
 /// </summary>
 public class PointerDeferTests
 {
-    private static TreemapNode Tree() => TreemapNode.Create(1, "root", NodeKind.Folder, 0, 0, null, 0,
+    private static TreemapNode Tree() => TreemapNode.Create(1, "root", NodeKind.Folder, 0, 0, 0,
     [
-        TreemapNode.Create(2, "folderA", NodeKind.Folder, 0, 0, null, 0,
+        TreemapNode.Create(2, "folderA", NodeKind.Folder, 0, 0, 0,
         [
-            TreemapNode.Create(3, "a1.txt", NodeKind.File, 400, 400, null, 0),
-            TreemapNode.Create(8, "a2.txt", NodeKind.File, 100, 100, null, 0),
+            TreemapNode.Create(3, "a1.txt", NodeKind.File, 400, 400, 0),
+            TreemapNode.Create(8, "a2.txt", NodeKind.File, 100, 100, 0),
         ]),
-        TreemapNode.Create(5, "folderB", NodeKind.Folder, 0, 0, null, 0,
+        TreemapNode.Create(5, "folderB", NodeKind.Folder, 0, 0, 0,
         [
-            TreemapNode.Create(6, "b1.txt", NodeKind.File, 500, 500, null, 0),
+            TreemapNode.Create(6, "b1.txt", NodeKind.File, 500, 500, 0),
         ]),
     ]);
 
@@ -29,24 +29,24 @@ public class PointerDeferTests
     /// Same ids, reweighted so folderA and folderB swap on-screen positions.
     /// Firing by id must still expand folderA.
     /// </summary>
-    private static TreemapNode ReweightedTree() => TreemapNode.Create(1, "root", NodeKind.Folder, 0, 0, null, 0,
+    private static TreemapNode ReweightedTree() => TreemapNode.Create(1, "root", NodeKind.Folder, 0, 0, 0,
     [
-        TreemapNode.Create(2, "folderA", NodeKind.Folder, 0, 0, null, 0,
+        TreemapNode.Create(2, "folderA", NodeKind.Folder, 0, 0, 0,
         [
-            TreemapNode.Create(3, "a1.txt", NodeKind.File, 50, 50, null, 0),
-            TreemapNode.Create(8, "a2.txt", NodeKind.File, 50, 50, null, 0),
+            TreemapNode.Create(3, "a1.txt", NodeKind.File, 50, 50, 0),
+            TreemapNode.Create(8, "a2.txt", NodeKind.File, 50, 50, 0),
         ]),
-        TreemapNode.Create(5, "folderB", NodeKind.Folder, 0, 0, null, 0,
+        TreemapNode.Create(5, "folderB", NodeKind.Folder, 0, 0, 0,
         [
-            TreemapNode.Create(6, "b1.txt", NodeKind.File, 5000, 5000, null, 0),
+            TreemapNode.Create(6, "b1.txt", NodeKind.File, 5000, 5000, 0),
         ]),
     ]);
 
-    private static TreemapNode TreeWithoutFolderA() => TreemapNode.Create(1, "root", NodeKind.Folder, 0, 0, null, 0,
+    private static TreemapNode TreeWithoutFolderA() => TreemapNode.Create(1, "root", NodeKind.Folder, 0, 0, 0,
     [
-        TreemapNode.Create(5, "folderB", NodeKind.Folder, 0, 0, null, 0,
+        TreemapNode.Create(5, "folderB", NodeKind.Folder, 0, 0, 0,
         [
-            TreemapNode.Create(6, "b1.txt", NodeKind.File, 500, 500, null, 0),
+            TreemapNode.Create(6, "b1.txt", NodeKind.File, 500, 500, 0),
         ]),
     ]);
 

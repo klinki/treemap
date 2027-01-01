@@ -65,7 +65,6 @@ internal sealed class ScriptedBackend : IScanBackend
                     entry.Kind,
                     entry.LogicalSize,
                     entry.PhysicalSize,
-                    entry.LastWriteTime,
                     extra,
                     layoutWeight: entry.LayoutWeight))
             {

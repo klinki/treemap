@@ -17,10 +17,10 @@ public class LayoutWeightPayloadTests
     private static readonly RectF Bounds = new(0, 0, 1000, 1000);
 
     private static TreemapNode SparseFile(int id, string name, long logical)
-        => TreemapNode.Create(id, name, NodeKind.File, logical, 0, null, 0, null, layoutWeight: 0);
+        => TreemapNode.Create(id, name, NodeKind.File, logical, 0, 0, null, layoutWeight: 0);
 
     private static TreemapNode ExplicitFile(int id, string name, long logical, long physical, long weight)
-        => TreemapNode.Create(id, name, NodeKind.File, logical, physical, null, 0, null, layoutWeight: weight);
+        => TreemapNode.Create(id, name, NodeKind.File, logical, physical, 0, null, layoutWeight: weight);
 
     private static int IndexOf(LayoutResult layout, int nodeId)
     {

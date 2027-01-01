@@ -33,7 +33,7 @@ public class ScanCollectorTests
                 switch (i % 4)
                 {
                     case 0:
-                        if (collector.TryAdd($"file{i}.bin", NodeKind.File, 10, 10, null))
+                        if (collector.TryAdd($"file{i}.bin", NodeKind.File, 10, 10))
                         {
                             Interlocked.Increment(ref accepted);
                         }
@@ -41,7 +41,7 @@ public class ScanCollectorTests
                         break;
 
                     case 1:
-                        if (collector.TryAdd($"dir{i}", NodeKind.Folder, 0, 0, null))
+                        if (collector.TryAdd($"dir{i}", NodeKind.Folder, 0, 0))
                         {
                             Interlocked.Increment(ref accepted);
                         }
@@ -73,10 +73,10 @@ public class ScanCollectorTests
     {
         ScanCollector collector = new(ScanOptions.Default with { MaxEntries = 3 }, progress: null);
 
-        Assert.True(collector.TryAdd("a", NodeKind.File, 1, 1, null));
-        Assert.True(collector.TryAdd("b", NodeKind.File, 1, 1, null));
-        Assert.True(collector.TryAdd("c", NodeKind.File, 1, 1, null));
-        Assert.False(collector.TryAdd("d", NodeKind.File, 1, 1, null));
+        Assert.True(collector.TryAdd("a", NodeKind.File, 1, 1));
+        Assert.True(collector.TryAdd("b", NodeKind.File, 1, 1));
+        Assert.True(collector.TryAdd("c", NodeKind.File, 1, 1));
+        Assert.False(collector.TryAdd("d", NodeKind.File, 1, 1));
 
         // The rejected entry cost nothing and left nothing behind.
         Assert.Equal(3, collector.Entries.Count);
@@ -99,7 +99,7 @@ public class ScanCollectorTests
             collector.AddDiagnostic($"path{i}", "unreadable");
         }
 
-        Assert.True(collector.TryAdd("kept.bin", NodeKind.File, 1, 1, null));
+        Assert.True(collector.TryAdd("kept.bin", NodeKind.File, 1, 1));
         Assert.Single(collector.Entries);
         Assert.True(collector.SuppressedDiagnostics > 0);
         Assert.False(collector.IsComplete);
@@ -114,8 +114,8 @@ public class ScanCollectorTests
     {
         ScanCollector collector = new(ScanOptions.Default, progress: null);
 
-        collector.TryAdd(Path.Combine("one", "shared.bin"), NodeKind.File, 500, 500, null);
-        collector.TryAdd(Path.Combine("two", "shared.bin"), NodeKind.File, 500, 500, null, isExtraHardLinkEntry: true);
+        collector.TryAdd(Path.Combine("one", "shared.bin"), NodeKind.File, 500, 500);
+        collector.TryAdd(Path.Combine("two", "shared.bin"), NodeKind.File, 500, 500, isExtraHardLinkEntry: true);
 
         Assert.Equal(2, collector.FileCount);
         Assert.Equal(1, collector.HardLinkedFileCount);

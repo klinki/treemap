@@ -256,7 +256,7 @@ public class SnapshotTests
     public void PublishedSnapshotSurvivesLaterMutationOfTheSourceCollection()
     {
         List<TreemapNode> staging = new() { TreeBuilder.File(2, "a", 100) };
-        TreemapNode root = TreemapNode.Create(1, "root", NodeKind.Drive, 0, 0, null, 0, staging);
+        TreemapNode root = TreemapNode.Create(1, "root", NodeKind.Drive, 0, 0, 0, staging);
 
         SnapshotPublisher publisher = new(TreeBuilder.Folder(0, "empty"));
         TreemapSnapshot published = publisher.Publish(root);

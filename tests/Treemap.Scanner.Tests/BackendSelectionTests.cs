@@ -35,7 +35,7 @@ public class BackendSelectionTests
         tree.MakeFile("ignored-by-the-script.txt", 999);
 
         ScriptedBackend fast = new(ScanBackend.NtfsMft);
-        fast.Entries.Add(new ScanEntry("from-mft.txt", NodeKind.File, 42, 42, null));
+        fast.Entries.Add(new ScanEntry("from-mft.txt", NodeKind.File, 42, 42));
 
         ScanResult result = await new FileSystemScanner(portableOverride: null, ntfsOverride: fast)
             .ScanAsync(tree.Root, options: TestOptions.Verbose(ScanBackendPreference.Auto));
@@ -66,7 +66,7 @@ public class BackendSelectionTests
             FailureReason = "Win32 5: Access is denied.",
         };
 
-        fast.Entries.Add(new ScanEntry("partial-from-mft.txt", NodeKind.File, 5000, 5000, null));
+        fast.Entries.Add(new ScanEntry("partial-from-mft.txt", NodeKind.File, 5000, 5000));
 
         ScanResult result = await new FileSystemScanner(portableOverride: null, ntfsOverride: fast)
             .ScanAsync(tree.Root, options: TestOptions.Verbose(ScanBackendPreference.Auto));
@@ -140,8 +140,8 @@ public class BackendSelectionTests
         tree.MakeFile("a.txt", 1);
 
         ScriptedBackend fast = new(ScanBackend.NtfsMft) { MarkExtraNamesAsHardLinks = true };
-        fast.Entries.Add(new ScanEntry(Path.Combine("one", "shared.bin"), NodeKind.File, 500, 500, null));
-        fast.Entries.Add(new ScanEntry(Path.Combine("two", "shared.bin"), NodeKind.File, 500, 500, null));
+        fast.Entries.Add(new ScanEntry(Path.Combine("one", "shared.bin"), NodeKind.File, 500, 500));
+        fast.Entries.Add(new ScanEntry(Path.Combine("two", "shared.bin"), NodeKind.File, 500, 500));
 
         ScanResult result = await new FileSystemScanner(portableOverride: null, ntfsOverride: fast)
             .ScanAsync(tree.Root, options: TestOptions.Verbose(ScanBackendPreference.NtfsMft));

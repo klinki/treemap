@@ -9,8 +9,7 @@ namespace Treemap.Scanning;
 internal delegate bool NtfsSizeQuery(
     string path,
     out long logicalSize,
-    out long allocatedSize,
-    out DateTimeOffset? lastWriteTime);
+    out long allocatedSize);
 
 /// <summary>
 /// Scans NTFS by reading its Master File Table rather than by enumerating directories.
@@ -134,8 +133,8 @@ internal sealed class NtfsMftScanBackend : IScanBackend
             // The default query is built here rather than stored, so it can see this scan's options and
             // skip the allocated-size call entirely when the caller turned it off.
             NtfsSizeQuery query = _queryOverride
-                ?? ((string path, out long logical, out long allocated, out DateTimeOffset? lastWrite)
-                    => QueryMetadata(path, request.Options, out logical, out allocated, out lastWrite));
+                ?? ((string path, out long logical, out long allocated)
+                    => QueryMetadata(path, request.Options, out logical, out allocated));
 
             EntryVisitor visitor = new(query, map, collector, request, source);
 
@@ -381,12 +380,11 @@ internal sealed class NtfsMftScanBackend : IScanBackend
 
             bool isDirectory = record.IsDirectory;
 
-            // A directory's own bytes are metadata the treemap sums from its children, and it
-            // carries no time here - exactly what the portable backend reports, so falling
-            // back does not change what the tree looks like.
+            // A directory's own bytes are metadata the treemap sums from its children -
+            // exactly what the portable backend reports, so falling back does not change
+            // what the tree looks like.
             long logical = 0;
             long allocated = 0;
-            DateTimeOffset? lastWrite = isDirectory ? null : record.LastWriteTime;
 
             if (!isDirectory && record.IsReparsePoint)
             {
@@ -399,7 +397,7 @@ internal sealed class NtfsMftScanBackend : IScanBackend
                 logical = record.LogicalSize;
                 allocated = _request.Options.QueryAllocatedSize ? record.AllocatedSize : 0;
             }
-            else if (!isDirectory && !TryReadSizes(relativePath, out logical, out allocated, out lastWrite))
+            else if (!isDirectory && !TryReadSizes(relativePath, out logical, out allocated))
             {
                 // Nothing in the record states this file's size: a named-stream-only file,
                 // or content in records this backend will not follow. The filesystem is asked
@@ -413,7 +411,6 @@ internal sealed class NtfsMftScanBackend : IScanBackend
                     isDirectory ? NodeKind.Folder : NodeKind.File,
                     logical,
                     allocated,
-                    lastWrite,
                     isExtraHardLinkEntry: !isPrimaryName))
             {
                 return true;
@@ -428,22 +425,19 @@ internal sealed class NtfsMftScanBackend : IScanBackend
         private bool TryReadSizes(
             string relativePath,
             out long logical,
-            out long allocated,
-            out DateTimeOffset? lastWrite)
+            out long allocated)
         {
             try
             {
                 return _queryMetadata(
                     Path.Combine(_request.RootPath, relativePath),
                     out logical,
-                    out allocated,
-                    out lastWrite);
+                    out allocated);
             }
             catch (Exception exception) when (ScanFailure.IsRecoverable(exception))
             {
                 logical = 0;
                 allocated = 0;
-                lastWrite = null;
                 _metadataFailures++;
                 return false;
             }
@@ -508,8 +502,7 @@ internal sealed class NtfsMftScanBackend : IScanBackend
         string path,
         ScanOptions options,
         out long logicalSize,
-        out long allocatedSize,
-        out DateTimeOffset? lastWriteTime)
+        out long allocatedSize)
     {
         try
         {
@@ -519,14 +512,12 @@ internal sealed class NtfsMftScanBackend : IScanBackend
             // Asked for it, asked for it: a scan that turned the option off must not pay for
             // a size it will discard.
             allocatedSize = options.QueryAllocatedSize ? AllocatedSize.Read(path) : 0;
-            lastWriteTime = new DateTimeOffset(DateTime.SpecifyKind(file.LastWriteTimeUtc, DateTimeKind.Utc));
             return true;
         }
         catch (Exception exception) when (ScanFailure.IsRecoverable(exception))
         {
             logicalSize = 0;
             allocatedSize = 0;
-            lastWriteTime = null;
             return false;
         }
     }

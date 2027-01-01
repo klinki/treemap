@@ -327,11 +327,10 @@ public class MftProgressTests
         }
     }
     private static NtfsMftScanBackend Backend(FixtureRecordSource source)
-        => new(_ => source, static (string path, out long logical, out long allocated, out DateTimeOffset? lastWrite) =>
+        => new(_ => source, static (string path, out long logical, out long allocated) =>
         {
             logical = 0;
             allocated = 0;
-            lastWrite = null;
             return false;
         });
 

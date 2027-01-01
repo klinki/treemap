@@ -144,18 +144,18 @@ internal static class SelfCheck
 
     private static TreemapNode FixtureRoot()
     {
-        var a = TreemapNode.Create(2, "A", NodeKind.Folder, 0, 0, null, 0, new[]
+        var a = TreemapNode.Create(2, "A", NodeKind.Folder, 0, 0, 0, new[]
         {
             TreemapNode.Create(4, "a1.txt", NodeKind.File, 1000, 1000),
             TreemapNode.Create(5, "a2.bin", NodeKind.File, 2000, 2000),
         });
-        var c = TreemapNode.Create(6, "C", NodeKind.Folder, 0, 0, null, 0, new[]
+        var c = TreemapNode.Create(6, "C", NodeKind.Folder, 0, 0, 0, new[]
         {
             TreemapNode.Create(8, "c1.txt", NodeKind.File, 4000, 4000),
         });
-        var b = TreemapNode.Create(3, "B", NodeKind.Folder, 0, 0, null, 0, new TreemapNode[] { c });
+        var b = TreemapNode.Create(3, "B", NodeKind.Folder, 0, 0, 0, new TreemapNode[] { c });
 
-        return TreemapNode.Create(1, "selfcheck", NodeKind.Folder, 0, 0, null, 0, new[]
+        return TreemapNode.Create(1, "selfcheck", NodeKind.Folder, 0, 0, 0, new[]
         {
             a,
             b,

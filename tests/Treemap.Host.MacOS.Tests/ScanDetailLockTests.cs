@@ -29,13 +29,13 @@ public sealed class ScanDetailLockTests
             Duration = TimeSpan.FromSeconds(1.5),
         };
 
-    private static TreemapNode NestedRoot() => TreemapNode.Create(1, "/", NodeKind.Drive, 0, 0, null, 0, new[]
+    private static TreemapNode NestedRoot() => TreemapNode.Create(1, "/", NodeKind.Drive, 0, 0, 0, new[]
     {
-        TreemapNode.Create(2, "Users", NodeKind.Folder, 0, 0, null, 0, new[]
+        TreemapNode.Create(2, "Users", NodeKind.Folder, 0, 0, 0, new[]
         {
-            TreemapNode.Create(3, "david", NodeKind.Folder, 0, 0, null, 0, new[]
+            TreemapNode.Create(3, "david", NodeKind.Folder, 0, 0, 0, new[]
             {
-                TreemapNode.Create(4, "Library", NodeKind.Folder, 0, 0, null, 0, new[]
+                TreemapNode.Create(4, "Library", NodeKind.Folder, 0, 0, 0, new[]
                 {
                     TreemapNode.Create(5, "Caches", NodeKind.Folder, 400, 400),
                 }),

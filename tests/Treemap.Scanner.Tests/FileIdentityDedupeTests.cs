@@ -366,9 +366,9 @@ public class FileIdentityDedupeTests
 
         FileSystemIdentity shared = new(RootDevice, 42);
         Assert.True(collector.TryAdd(
-            Path.Combine("one", "shared.bin"), NodeKind.File, 5_000, 5_000, null, fileIdentity: shared));
+            Path.Combine("one", "shared.bin"), NodeKind.File, 5_000, 5_000, fileIdentity: shared));
         Assert.True(collector.TryAdd(
-            Path.Combine("two", "shared.bin"), NodeKind.File, 5_000, 5_000, null, fileIdentity: shared));
+            Path.Combine("two", "shared.bin"), NodeKind.File, 5_000, 5_000, fileIdentity: shared));
 
         Assert.Equal(5_000, collector.LogicalBytes);
         Assert.Equal(5_000, collector.RepresentedBytes);
@@ -397,7 +397,7 @@ public class FileIdentityDedupeTests
         Parallel.For(0, 16, i =>
         {
             Assert.True(collector.TryAdd(
-                $"f{i}.bin", NodeKind.File, 1_000, 4_096, null, fileIdentity: shared));
+                $"f{i}.bin", NodeKind.File, 1_000, 4_096, fileIdentity: shared));
         });
 
         Assert.Equal(1_000, collector.LogicalBytes);
@@ -416,9 +416,9 @@ public class FileIdentityDedupeTests
         FileSystemIdentity shared = new(RootDevice, 42);
 
         Assert.True(collector.TryAdd(
-            Path.Combine("a", "shared.bin"), NodeKind.File, 500, 500, null, fileIdentity: shared));
+            Path.Combine("a", "shared.bin"), NodeKind.File, 500, 500, fileIdentity: shared));
         Assert.True(collector.TryAdd(
-            Path.Combine("b", "shared.bin"), NodeKind.File, 500, 500, null, fileIdentity: shared));
+            Path.Combine("b", "shared.bin"), NodeKind.File, 500, 500, fileIdentity: shared));
 
         Assert.Equal(500, collector.LogicalBytes);
         Assert.Equal(500, collector.RepresentedBytes);
@@ -433,8 +433,8 @@ public class FileIdentityDedupeTests
     public async Task ExplicitWeightsAgreeBetweenTotalsAndTree()
     {
         ScriptedBackend backend = new(ScanBackend.Portable);
-        backend.Entries.Add(new ScanEntry("a.bin", NodeKind.File, 1_000, 4_096, null));
-        backend.Entries.Add(new ScanEntry("sparse.bin", NodeKind.File, 1_000_000_000, 0, null, 0));
+        backend.Entries.Add(new ScanEntry("a.bin", NodeKind.File, 1_000, 4_096));
+        backend.Entries.Add(new ScanEntry("sparse.bin", NodeKind.File, 1_000_000_000, 0, 0));
 
         ScanResult result = await new FileSystemScanner(backend, null)
             .ScanAsync(Path.GetTempPath(), options: TestOptions.Verbose());
@@ -621,14 +621,14 @@ public class FileIdentityDedupeTests
 
         ScanCollector first = new(options, progress: null);
         FileSystemIdentity shared = new(RootDevice, 42);
-        Assert.True(first.TryAdd("a.bin", NodeKind.File, 100, 100, null, fileIdentity: shared));
-        Assert.True(first.TryAdd("b.bin", NodeKind.File, 100, 100, null, fileIdentity: shared));
+        Assert.True(first.TryAdd("a.bin", NodeKind.File, 100, 100, fileIdentity: shared));
+        Assert.True(first.TryAdd("b.bin", NodeKind.File, 100, 100, fileIdentity: shared));
         Assert.Equal(1, first.DedupedAliasCount);
 
         ScanCollector second = new(options, progress: null);
         FileSystemIdentity other = new(RootDevice, 43);
-        Assert.True(second.TryAdd("a.bin", NodeKind.File, 100, 100, null, fileIdentity: shared));
-        Assert.False(second.TryAdd("b.bin", NodeKind.File, 100, 100, null, fileIdentity: other));
+        Assert.True(second.TryAdd("a.bin", NodeKind.File, 100, 100, fileIdentity: shared));
+        Assert.False(second.TryAdd("b.bin", NodeKind.File, 100, 100, fileIdentity: other));
         Assert.True(second.ShouldStop());
     }
 
@@ -644,13 +644,13 @@ public class FileIdentityDedupeTests
         ScanCollector starved = new(tiny, progress: null);
         FileSystemIdentity identity = new(RootDevice, 42);
 
-        Assert.False(starved.TryAdd("a.bin", NodeKind.File, 100, 100, null, fileIdentity: identity));
+        Assert.False(starved.TryAdd("a.bin", NodeKind.File, 100, 100, fileIdentity: identity));
         Assert.Equal(0, starved.DedupedAliasCount);
 
         ScanCollector fresh = new(ScanOptions.Default, progress: null);
-        Assert.True(fresh.TryAdd("a.bin", NodeKind.File, 100, 100, null, fileIdentity: identity));
+        Assert.True(fresh.TryAdd("a.bin", NodeKind.File, 100, 100, fileIdentity: identity));
         Assert.Equal(0, fresh.DedupedAliasCount);
-        Assert.True(fresh.TryAdd("b.bin", NodeKind.File, 100, 100, null, fileIdentity: identity));
+        Assert.True(fresh.TryAdd("b.bin", NodeKind.File, 100, 100, fileIdentity: identity));
         Assert.Equal(1, fresh.DedupedAliasCount);
     }
 
@@ -691,7 +691,7 @@ public class FileIdentityDedupeTests
         collector.AttachIds(ids);
 
         Assert.True(collector.TryAdd(
-            "sparse.bin", NodeKind.File, 1_000_000_000, 0, null, layoutWeight: 0));
+            "sparse.bin", NodeKind.File, 1_000_000_000, 0, layoutWeight: 0));
         collector.Report(ScanPhase.Enumerating, "sparse.bin", force: true);
 
         Assert.Single(progress.Ticks);

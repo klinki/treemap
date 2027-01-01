@@ -15,10 +15,10 @@ public class ControllerTests
 
         TreemapNode leafA = Named(names, 1, "small.bin", NodeKind.File, 100, 0);
         TreemapNode leafB = Named(names, 2, "big.bin", NodeKind.File, 9_000, 1);
-        TreemapNode inner = TreemapNode.Create(3, "inner", NodeKind.Folder, 0, 0, null, 0, [leafA, leafB]);
+        TreemapNode inner = TreemapNode.Create(3, "inner", NodeKind.Folder, 0, 0, 0, [leafA, leafB]);
 
         TreemapNode other = Named(names, 4, "notes.txt", NodeKind.File, 500, 2);
-        TreemapNode root = TreemapNode.Create(9, "root", NodeKind.Drive, 0, 0, null, 0, [inner, other]);
+        TreemapNode root = TreemapNode.Create(9, "root", NodeKind.Drive, 0, 0, 0, [inner, other]);
 
         SnapshotPublisher publisher = new(root);
         publisher.Publish(root);
@@ -29,7 +29,7 @@ public class ControllerTests
         Dictionary<int, string> names, int id, string name, NodeKind kind, long size, int group)
     {
         names[id] = name;
-        return TreemapNode.Create(id, name, kind, size, size, null, group);
+        return TreemapNode.Create(id, name, kind, size, size, group);
     }
 
     private static TreemapController NewController(out SnapshotPublisher publisher)
@@ -202,11 +202,11 @@ public class ControllerTests
         Assert.False(controller.IsAnimating, "first layout should snap");
 
         // Publish a changed tree and relayout with animation.
-        TreemapNode changed = TreemapNode.Create(9, "root", NodeKind.Drive, 0, 0, null, 0,
+        TreemapNode changed = TreemapNode.Create(9, "root", NodeKind.Drive, 0, 0, 0,
             [
-                TreemapNode.Create(1, "small.bin", NodeKind.File, 100, 100, null, 0),
-                TreemapNode.Create(2, "big.bin", NodeKind.File, 99_000, 99_000, null, 1),
-                TreemapNode.Create(4, "notes.txt", NodeKind.File, 500, 500, null, 2),
+                TreemapNode.Create(1, "small.bin", NodeKind.File, 100, 100, 0),
+                TreemapNode.Create(2, "big.bin", NodeKind.File, 99_000, 99_000, 1),
+                TreemapNode.Create(4, "notes.txt", NodeKind.File, 500, 500, 2),
             ]);
 
         publisher.Publish(changed);
@@ -381,15 +381,15 @@ public class ControllerTests
 
         // A new sibling inside the existing folder pushes node 2 into a different
         // rectangle and introduces a cell that does not exist on screen yet.
-        TreemapNode changed = TreemapNode.Create(9, "root", NodeKind.Drive, 0, 0, null, 0,
+        TreemapNode changed = TreemapNode.Create(9, "root", NodeKind.Drive, 0, 0, 0,
         [
-            TreemapNode.Create(3, "inner", NodeKind.Folder, 0, 0, null, 0,
+            TreemapNode.Create(3, "inner", NodeKind.Folder, 0, 0, 0,
             [
-                TreemapNode.Create(1, "small.bin", NodeKind.File, 100, 100, null, 0),
-                TreemapNode.Create(2, "big.bin", NodeKind.File, 9_000, 9_000, null, 1),
-                TreemapNode.Create(5, "extra.bin", NodeKind.File, 8_000, 8_000, null, 2),
+                TreemapNode.Create(1, "small.bin", NodeKind.File, 100, 100, 0),
+                TreemapNode.Create(2, "big.bin", NodeKind.File, 9_000, 9_000, 1),
+                TreemapNode.Create(5, "extra.bin", NodeKind.File, 8_000, 8_000, 2),
             ]),
-            TreemapNode.Create(4, "notes.txt", NodeKind.File, 500, 500, null, 2),
+            TreemapNode.Create(4, "notes.txt", NodeKind.File, 500, 500, 2),
         ]);
 
         publisher.Publish(changed);
@@ -439,14 +439,14 @@ public class ControllerTests
         controller.SetViewport(new RectF(0, 0, 800, 600));
         controller.Relayout(animate: false);
 
-        publisher.Publish(TreemapNode.Create(9, "root", NodeKind.Drive, 0, 0, null, 0,
+        publisher.Publish(TreemapNode.Create(9, "root", NodeKind.Drive, 0, 0, 0,
         [
-            TreemapNode.Create(3, "inner", NodeKind.Folder, 0, 0, null, 0,
+            TreemapNode.Create(3, "inner", NodeKind.Folder, 0, 0, 0,
             [
-                TreemapNode.Create(1, "small.bin", NodeKind.File, 100, 100, null, 0),
-                TreemapNode.Create(2, "big.bin", NodeKind.File, 9_000, 9_000, null, 1),
+                TreemapNode.Create(1, "small.bin", NodeKind.File, 100, 100, 0),
+                TreemapNode.Create(2, "big.bin", NodeKind.File, 9_000, 9_000, 1),
             ]),
-            TreemapNode.Create(4, "notes.txt", NodeKind.File, 50_000, 50_000, null, 2),
+            TreemapNode.Create(4, "notes.txt", NodeKind.File, 50_000, 50_000, 2),
         ]));
 
         controller.Relayout(animate: true);

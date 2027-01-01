@@ -183,12 +183,11 @@ public class NtfsMftScanBackendTests
         ScanCollector collector = Collector();
 
         Assert.True(
-            Backend(source, (string path, out long logical, out long allocated, out DateTimeOffset? lastWrite) =>
+            Backend(source, (string path, out long logical, out long allocated) =>
             {
                 asked.Add(path);
                 logical = 777;
                 allocated = 4_096;
-                lastWrite = new DateTimeOffset(2024, 1, 1, 0, 0, 0, TimeSpan.Zero);
                 return true;
             }).TryRun(Request(ScanRootPath), collector, out string? failure),
             failure);
@@ -214,11 +213,10 @@ public class NtfsMftScanBackendTests
         ScanCollector collector = Collector();
 
         Assert.True(
-            Backend(source, static (string path, out long logical, out long allocated, out DateTimeOffset? lastWrite) =>
+            Backend(source, static (string path, out long logical, out long allocated) =>
             {
                 logical = 0;
                 allocated = 0;
-                lastWrite = null;
                 return false;
             }).TryRun(Request(ScanRootPath), collector, out string? failure),
             failure);
@@ -641,7 +639,7 @@ public class NtfsMftScanBackendTests
         => new(_ => source, query ?? ThrowingQuery());
 
     private static NtfsSizeQuery ThrowingQuery()
-        => static (string path, out long logical, out long allocated, out DateTimeOffset? lastWrite)
+        => static (string path, out long logical, out long allocated)
             => throw new InvalidOperationException($"The metadata query must not be used here: {path}");
 
     private static ScanCollector Collector(ScanOptions? options = null)

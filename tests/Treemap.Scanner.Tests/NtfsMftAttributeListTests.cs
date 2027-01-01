@@ -113,31 +113,6 @@ public class NtfsMftExtensionResolutionTests
     }
 
     [Fact]
-    public void TimestampsFoldFromAFragment()
-    {
-        DateTimeOffset lastWrite = new(2024, 5, 1, 12, 0, 0, TimeSpan.Zero);
-        FixtureRecordSource source = Volume();
-        source.Add(44, new MftRecordBuilder()
-            .AddStandardInformation(FileAttributes.Normal)
-            .AddFileName(Subdirectory, "timed.txt", parentSequence: RecordSequence)
-            .AddDataNonResident(dataSize: 128, allocatedSize: 128)
-            .AddAttributeListEntry(TypeStandardInformation, refOrdinal: 100, refSequence: 9, attributeId: 0)
-            .Build());
-        source.Add(100, new MftRecordBuilder()
-            .AsFragmentOf(44, RecordSequence)
-            .Sequence(9)
-            .AddStandardInformation(FileAttributes.Normal, lastWrite)
-            .Build());
-
-        ScanCollector collector = Collector();
-
-        Assert.True(Backend(source).TryRun(Request(ScanRootPath), collector, out string? failure), failure);
-
-        ScanEntry entry = Assert.Single(collector.Entries, e => e.RelativePath == "timed.txt");
-        Assert.Equal(lastWrite, entry.LastWriteTime);
-    }
-
-    [Fact]
     public void AttributesFoldFromAFragmentForSkipping()
     {
         FixtureRecordSource source = Volume();
@@ -622,11 +597,10 @@ public class NtfsMftExtensionResolutionTests
         ScanCollector collector = Collector();
 
         Assert.True(
-            Backend(source, static (string path, out long logical, out long allocated, out DateTimeOffset? lastWrite) =>
+            Backend(source, static (string path, out long logical, out long allocated) =>
             {
                 logical = 0;
                 allocated = 0;
-                lastWrite = null;
                 return false;
             }).TryRun(Request(ScanRootPath), collector, out string? failure),
             failure);
@@ -639,7 +613,7 @@ public class NtfsMftExtensionResolutionTests
         => new(_ => source, query ?? ThrowingQuery());
 
     private static NtfsSizeQuery ThrowingQuery()
-        => static (string path, out long logical, out long allocated, out DateTimeOffset? lastWrite)
+        => static (string path, out long logical, out long allocated)
             => throw new InvalidOperationException($"The metadata query must not be used here: {path}");
 
     private static ScanCollector Collector(ScanOptions? options = null)

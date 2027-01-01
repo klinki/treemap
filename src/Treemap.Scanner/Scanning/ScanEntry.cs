@@ -8,7 +8,6 @@ namespace Treemap.Scanning;
 /// <param name="Kind">Folder or file.</param>
 /// <param name="LogicalSize">Apparent size in bytes.</param>
 /// <param name="PhysicalSize">Allocated size in bytes, or 0 when unknown.</param>
-/// <param name="LastWriteTime">Last write time, or <see langword="null"/>.</param>
 /// <param name="LayoutWeight">
 /// Explicit layout weight in bytes, or null for the legacy rule (allocated when positive,
 /// otherwise apparent). Set to a known allocation - including a known zero for a fully
@@ -20,5 +19,4 @@ internal readonly record struct ScanEntry(
     NodeKind Kind,
     long LogicalSize,
     long PhysicalSize,
-    DateTimeOffset? LastWriteTime,
     long? LayoutWeight = null);

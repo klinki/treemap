@@ -513,14 +513,14 @@ public class TemporaryExpansionTests
 /// </summary>
 public class FileFilterTests
 {
-    private static TreemapNode Root() => TreemapNode.Create(1, "C:", NodeKind.Drive, 0, 0, null, 0,
+    private static TreemapNode Root() => TreemapNode.Create(1, "C:", NodeKind.Drive, 0, 0, 0,
     [
-        TreemapNode.Create(2, "sub", NodeKind.Folder, 0, 0, null, 0,
+        TreemapNode.Create(2, "sub", NodeKind.Folder, 0, 0, 0,
         [
-            TreemapNode.Create(3, "a.mp4", NodeKind.File, 1000, 1000, null, 0),
-            TreemapNode.Create(8, "b.txt", NodeKind.File, 100, 100, null, 0),
+            TreemapNode.Create(3, "a.mp4", NodeKind.File, 1000, 1000, 0),
+            TreemapNode.Create(8, "b.txt", NodeKind.File, 100, 100, 0),
         ]),
-        TreemapNode.Create(4, "other.mp4", NodeKind.File, 500, 500, null, 0),
+        TreemapNode.Create(4, "other.mp4", NodeKind.File, 500, 500, 0),
         TreemapNode.Create(6, "Free space", NodeKind.FreeSpace, 2000, 2000),
         TreemapNode.Create(7, "Unaccounted space", NodeKind.UnknownSpace, 300, 300),
     ]);
@@ -680,14 +680,14 @@ public class FileFilterTests
         TreemapSnapshot before = controller.DisplaySnapshot;
         Assert.Equal(2L, controller.DisplayFileCount);
 
-        TreemapNode grown = TreemapNode.Create(1, "C:", NodeKind.Drive, 0, 0, null, 0,
+        TreemapNode grown = TreemapNode.Create(1, "C:", NodeKind.Drive, 0, 0, 0,
         [
-            TreemapNode.Create(2, "sub", NodeKind.Folder, 0, 0, null, 0,
+            TreemapNode.Create(2, "sub", NodeKind.Folder, 0, 0, 0,
             [
-                TreemapNode.Create(3, "a.mp4", NodeKind.File, 1000, 1000, null, 0),
-                TreemapNode.Create(9, "c.mp4", NodeKind.File, 2000, 2000, null, 0),
+                TreemapNode.Create(3, "a.mp4", NodeKind.File, 1000, 1000, 0),
+                TreemapNode.Create(9, "c.mp4", NodeKind.File, 2000, 2000, 0),
             ]),
-            TreemapNode.Create(4, "other.mp4", NodeKind.File, 500, 500, null, 0),
+            TreemapNode.Create(4, "other.mp4", NodeKind.File, 500, 500, 0),
         ]);
         publisher.Publish(grown);
         controller.Relayout(animate: false);
@@ -751,8 +751,8 @@ public class FileFilterTests
         long big = long.MaxValue - 10;
         TreemapNode root = TreeBuilder.Drive(1, "C:",
             TreeBuilder.Folder(2, "sub",
-                TreemapNode.Create(3, "a.mp4", NodeKind.File, big, big, null, 0),
-                TreemapNode.Create(4, "b.mp4", NodeKind.File, 20, 20, null, 0)));
+                TreemapNode.Create(3, "a.mp4", NodeKind.File, big, big, 0),
+                TreemapNode.Create(4, "b.mp4", NodeKind.File, 20, 20, 0)));
         TreemapController controller = Controller(root);
 
         controller.ApplyFileFilter("*.mp4");
@@ -821,11 +821,11 @@ public class FileFilterTests
         controller.ExpandNodeTemporarily(4);
         Assert.Equal(4, controller.SelectedNodeId);
 
-        TreemapNode pruned = TreemapNode.Create(1, "C:", NodeKind.Drive, 0, 0, null, 0,
+        TreemapNode pruned = TreemapNode.Create(1, "C:", NodeKind.Drive, 0, 0, 0,
         [
-            TreemapNode.Create(2, "sub", NodeKind.Folder, 0, 0, null, 0,
+            TreemapNode.Create(2, "sub", NodeKind.Folder, 0, 0, 0,
             [
-                TreemapNode.Create(3, "a.mp4", NodeKind.File, 1000, 1000, null, 0),
+                TreemapNode.Create(3, "a.mp4", NodeKind.File, 1000, 1000, 0),
             ]),
         ]);
         publisher.Publish(pruned);

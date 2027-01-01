@@ -13,14 +13,14 @@ namespace Treemap.Host.WinForms.Tests;
 public class NavigationToolbarTests
 {
     private static TreemapNode Tree()
-        => TreemapNode.Create(1, "C:", NodeKind.Drive, 0, 0, null, 0,
+        => TreemapNode.Create(1, "C:", NodeKind.Drive, 0, 0, 0,
         [
-            TreemapNode.Create(2, "sub", NodeKind.Folder, 0, 0, null, 0,
+            TreemapNode.Create(2, "sub", NodeKind.Folder, 0, 0, 0,
             [
-                TreemapNode.Create(3, "a.txt", NodeKind.File, 400, 400, null, 0),
-                TreemapNode.Create(8, "b.txt", NodeKind.File, 100, 100, null, 0),
+                TreemapNode.Create(3, "a.txt", NodeKind.File, 400, 400, 0),
+                TreemapNode.Create(8, "b.txt", NodeKind.File, 100, 100, 0),
             ]),
-            TreemapNode.Create(4, "other.txt", NodeKind.File, 500, 500, null, 0),
+            TreemapNode.Create(4, "other.txt", NodeKind.File, 500, 500, 0),
             TreemapNode.Create(6, "Free space", NodeKind.FreeSpace, 2000, 2000),
             TreemapNode.Create(7, "Unaccounted space", NodeKind.UnknownSpace, 300, 300),
         ]);
@@ -230,22 +230,22 @@ public class NavigationToolbarTests
         // user never clicks: shallow basis, then richer same-source previews, then
         // the final tree. Every publish carries the scan's RootPath explicitly, so
         // the controller takes the real new-source then same-source path.
-        TreemapNode shallow = TreemapNode.Create(1, "C:", NodeKind.Drive, 0, 0, null, 0,
+        TreemapNode shallow = TreemapNode.Create(1, "C:", NodeKind.Drive, 0, 0, 0,
         [
-            TreemapNode.Create(2, "sub", NodeKind.Folder, 0, 0, null, 0),
-            TreemapNode.Create(4, "other.txt", NodeKind.File, 3000, 3000, null, 0),
+            TreemapNode.Create(2, "sub", NodeKind.Folder, 0, 0, 0),
+            TreemapNode.Create(4, "other.txt", NodeKind.File, 3000, 3000, 0),
         ]);
-        TreemapNode mid = TreemapNode.Create(1, "C:", NodeKind.Drive, 0, 0, null, 0,
+        TreemapNode mid = TreemapNode.Create(1, "C:", NodeKind.Drive, 0, 0, 0,
         [
-            TreemapNode.Create(2, "sub", NodeKind.Folder, 0, 0, null, 0,
+            TreemapNode.Create(2, "sub", NodeKind.Folder, 0, 0, 0,
             [
-                TreemapNode.Create(3, "a.txt", NodeKind.File, 1000, 1000, null, 0),
-                TreemapNode.Create(5, "nested", NodeKind.Folder, 0, 0, null, 0,
+                TreemapNode.Create(3, "a.txt", NodeKind.File, 1000, 1000, 0),
+                TreemapNode.Create(5, "nested", NodeKind.Folder, 0, 0, 0,
                 [
-                    TreemapNode.Create(6, "b.txt", NodeKind.File, 1000, 1000, null, 0),
+                    TreemapNode.Create(6, "b.txt", NodeKind.File, 1000, 1000, 0),
                 ]),
             ]),
-            TreemapNode.Create(4, "other.txt", NodeKind.File, 3000, 3000, null, 0),
+            TreemapNode.Create(4, "other.txt", NodeKind.File, 3000, 3000, 0),
         ]);
         TreemapNode full = DeepTree();
 
@@ -472,21 +472,21 @@ public class NavigationToolbarTests
     /// survive culling once its level is shown.
     /// </summary>
     private static TreemapNode DeepTree()
-        => TreemapNode.Create(1, "C:", NodeKind.Drive, 0, 0, null, 0,
+        => TreemapNode.Create(1, "C:", NodeKind.Drive, 0, 0, 0,
         [
-            TreemapNode.Create(2, "sub", NodeKind.Folder, 0, 0, null, 0,
+            TreemapNode.Create(2, "sub", NodeKind.Folder, 0, 0, 0,
             [
-                TreemapNode.Create(3, "a.txt", NodeKind.File, 1000, 1000, null, 0),
-                TreemapNode.Create(5, "nested", NodeKind.Folder, 0, 0, null, 0,
+                TreemapNode.Create(3, "a.txt", NodeKind.File, 1000, 1000, 0),
+                TreemapNode.Create(5, "nested", NodeKind.Folder, 0, 0, 0,
                 [
-                    TreemapNode.Create(6, "b.txt", NodeKind.File, 1000, 1000, null, 0),
-                    TreemapNode.Create(7, "deep", NodeKind.Folder, 0, 0, null, 0,
+                    TreemapNode.Create(6, "b.txt", NodeKind.File, 1000, 1000, 0),
+                    TreemapNode.Create(7, "deep", NodeKind.Folder, 0, 0, 0,
                     [
-                        TreemapNode.Create(8, "c.txt", NodeKind.File, 1000, 1000, null, 0),
+                        TreemapNode.Create(8, "c.txt", NodeKind.File, 1000, 1000, 0),
                     ]),
                 ]),
             ]),
-            TreemapNode.Create(4, "other.txt", NodeKind.File, 3000, 3000, null, 0),
+            TreemapNode.Create(4, "other.txt", NodeKind.File, 3000, 3000, 0),
         ]);
 
     private static IEnumerable<Control> Descendants(Control parent)

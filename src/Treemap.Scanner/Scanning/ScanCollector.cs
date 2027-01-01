@@ -113,6 +113,7 @@ internal sealed class ScanCollector
         lock (_gate)
         {
             _ids = ids;
+            _tree.Root.Prior = ids.PriorRoot;
         }
     }
 
@@ -609,7 +610,6 @@ internal sealed class ScanCollector
         NodeKind kind,
         long logicalSize,
         long physicalSize,
-        DateTimeOffset? lastWriteTime,
         bool isExtraHardLinkEntry,
         long? layoutWeight,
         FileSystemIdentity? fileIdentity)
@@ -636,7 +636,7 @@ internal sealed class ScanCollector
 
             if (kind == NodeKind.Folder)
             {
-                _entries.Add(new ScanEntry(relativePath, kind, logicalSize, physicalSize, lastWriteTime));
+                _entries.Add(new ScanEntry(relativePath, kind, logicalSize, physicalSize));
                 _directories++;
                 return true;
             }
@@ -646,7 +646,7 @@ internal sealed class ScanCollector
                 // Same object under another name: the alias stays visible as a
                 // zero-weight placeholder, but its bytes are already counted. No set
                 // growth, no identity charge: Contains already proved membership.
-                _entries.Add(new ScanEntry(relativePath, kind, 0, 0, lastWriteTime, 0));
+                _entries.Add(new ScanEntry(relativePath, kind, 0, 0, 0));
                 _files++;
                 _hardLinkedFiles++;
                 _dedupedAliases++;
@@ -658,7 +658,7 @@ internal sealed class ScanCollector
                 _seenFileIdentities.Add(fileIdentity!.Value);
             }
 
-            _entries.Add(new ScanEntry(relativePath, kind, logicalSize, physicalSize, lastWriteTime, layoutWeight));
+            _entries.Add(new ScanEntry(relativePath, kind, logicalSize, physicalSize, layoutWeight));
 
             _files++;
             _logicalBytes = SaturatingAdd(_logicalBytes, logicalSize);
@@ -690,7 +690,6 @@ internal sealed class ScanCollector
     /// <param name="kind">File or folder.</param>
     /// <param name="logicalSize">Apparent bytes.</param>
     /// <param name="physicalSize">Allocated bytes, or zero when unavailable.</param>
-    /// <param name="lastWriteTime">Observed modification time.</param>
     /// <param name="isExtraHardLinkEntry">Whether this is an additional hard-linked name.</param>
     /// <param name="layoutWeight">
     /// Explicit layout weight for a file (a known allocation, possibly zero), or null for
@@ -706,7 +705,6 @@ internal sealed class ScanCollector
         NodeKind kind,
         long logicalSize,
         long physicalSize,
-        DateTimeOffset? lastWriteTime,
         bool isExtraHardLinkEntry = false,
         long? layoutWeight = null,
         FileSystemIdentity? fileIdentity = null)
@@ -719,7 +717,7 @@ internal sealed class ScanCollector
         // The attach happens-before any backend task starts, so this lock-free read is safe.
         if (_ids is null)
         {
-            return TryAddLegacy(relativePath, kind, logicalSize, physicalSize, lastWriteTime, isExtraHardLinkEntry, layoutWeight, fileIdentity);
+            return TryAddLegacy(relativePath, kind, logicalSize, physicalSize, isExtraHardLinkEntry, layoutWeight, fileIdentity);
         }
 
         string[] segments = ManagedScanTree.Split(relativePath);
@@ -820,7 +818,7 @@ internal sealed class ScanCollector
 
             if (leafIsFolder)
             {
-                _tree.AddFolderLeaf(parent, leafName, lastWriteTime, _ids, out _);
+                _tree.AddFolderLeaf(parent, leafName, _ids, out _);
                 _directories++;
                 return true;
             }
@@ -833,7 +831,7 @@ internal sealed class ScanCollector
                 // counted once under the first name. The map and the totals agree
                 // because both read the same node. Membership was proved before the
                 // budget claim, so no set growth and no identity charge happened.
-                _tree.AddFile(parent, leafName, 0, 0, lastWriteTime, _ids, layoutWeight: 0);
+                _tree.AddFile(parent, leafName, 0, 0, _ids, layoutWeight: 0);
                 _files++;
                 _hardLinkedFiles++;
                 _dedupedAliases++;
@@ -845,7 +843,7 @@ internal sealed class ScanCollector
                 _seenFileIdentities.Add(fileIdentity!.Value);
             }
 
-            _tree.AddFile(parent, leafName, logicalSize, physicalSize, lastWriteTime, _ids, layoutWeight);
+            _tree.AddFile(parent, leafName, logicalSize, physicalSize, _ids, layoutWeight);
             _files++;
             _logicalBytes = SaturatingAdd(_logicalBytes, logicalSize);
             _physicalBytes = SaturatingAdd(_physicalBytes, physicalSize);

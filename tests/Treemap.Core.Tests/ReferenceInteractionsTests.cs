@@ -362,7 +362,7 @@ public class ReferenceInteractionsTests
         // Explicit sizes keep the folder alive as a sibling while its only child
         // carries no area, so the collapse path (not zero-area culling) is exercised.
         TreemapNode emptyFolder = TreemapNode.Create(
-            2, "empty", NodeKind.Folder, 500, 500, null, 0,
+            2, "empty", NodeKind.Folder, 500, 500, 0,
             [TreeBuilder.File(3, "zero.txt", 0)]);
         TreemapNode root = TreeBuilder.Drive(1, "C:",
             emptyFolder,

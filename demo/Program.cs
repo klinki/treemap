@@ -18,28 +18,28 @@ internal static class Program
     {
         int id = _nextId++;
         Names[id] = name;
-        return TreemapNode.Create(id, name, NodeKind.File, size, size, DateTimeOffset.UnixEpoch, colorGroup);
+        return TreemapNode.Create(id, name, NodeKind.File, size, size, colorGroup);
     }
 
     private static TreemapNode Folder(string name, params TreemapNode[] children)
     {
         int id = _nextId++;
         Names[id] = name;
-        return TreemapNode.Create(id, name, NodeKind.Folder, 0, 0, null, 0, children);
+        return TreemapNode.Create(id, name, NodeKind.Folder, 0, 0, 0, children);
     }
 
     private static TreemapNode Space(string name, NodeKind kind, long size)
     {
         int id = _nextId++;
         Names[id] = name;
-        return TreemapNode.Create(id, name, kind, size, size, null, 0);
+        return TreemapNode.Create(id, name, kind, size, size, 0);
     }
 
     private static TreemapNode Drive(string name, params TreemapNode[] children)
     {
         int id = _nextId++;
         Names[id] = name;
-        return TreemapNode.Create(id, name, NodeKind.Drive, 0, 0, null, 0, children);
+        return TreemapNode.Create(id, name, NodeKind.Drive, 0, 0, 0, children);
     }
 
     private static void Main()

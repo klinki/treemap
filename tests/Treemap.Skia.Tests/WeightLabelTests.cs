@@ -104,8 +104,8 @@ public class WeightLabelTests
     [Fact]
     public void SparseOnlyTreeRendersItsZeroWeightRootWithoutThrowing()
     {
-        TreemapNode sparse = TreemapNode.Create(2, "sparse.bin", NodeKind.File, 1_000_000, 0, null, 0, null, layoutWeight: 0);
-        TreemapNode root = TreemapNode.Create(1, "root", NodeKind.Folder, 0, 0, null, 0, [sparse]);
+        TreemapNode sparse = TreemapNode.Create(2, "sparse.bin", NodeKind.File, 1_000_000, 0, 0, null, layoutWeight: 0);
+        TreemapNode root = TreemapNode.Create(1, "root", NodeKind.Folder, 0, 0, 0, [sparse]);
         LayoutResult layout = SquarifyLayout.Compute(root, new RectF(0, 0, 400, 300));
 
         Assert.True(layout.TryGetIndex(1, out int rootIndex));
@@ -124,9 +124,9 @@ public class WeightLabelTests
     [Fact]
     public void SettledLayoutWeightsReachTheDrawnFrame()
     {
-        TreemapNode weighted = TreemapNode.Create(2, "weighted.bin", NodeKind.File, 1_000, 500, null, 0, null, layoutWeight: 300);
-        TreemapNode real = TreemapNode.Create(3, "real.bin", NodeKind.File, 500, 500, null, 0);
-        TreemapNode root = TreemapNode.Create(1, "root", NodeKind.Folder, 0, 0, null, 0, [weighted, real]);
+        TreemapNode weighted = TreemapNode.Create(2, "weighted.bin", NodeKind.File, 1_000, 500, 0, null, layoutWeight: 300);
+        TreemapNode real = TreemapNode.Create(3, "real.bin", NodeKind.File, 500, 500, 0);
+        TreemapNode root = TreemapNode.Create(1, "root", NodeKind.Folder, 0, 0, 0, [weighted, real]);
         LayoutResult layout = SquarifyLayout.Compute(root, new RectF(0, 0, 400, 300));
 
         TreemapAnimator animator = new();

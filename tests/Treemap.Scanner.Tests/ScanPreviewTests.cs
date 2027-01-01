@@ -48,8 +48,8 @@ public class ScanPreviewTests
     {
         SnapshotPublisher publisher = TestPublisher.Empty();
         GatedBackend backend = new(ScanBackend.Portable);
-        backend.Entries.Add(new ScanEntry("early.txt", NodeKind.File, 100, 100, null));
-        backend.Entries.Add(new ScanEntry("late.txt", NodeKind.File, 200, 200, null));
+        backend.Entries.Add(new ScanEntry("early.txt", NodeKind.File, 100, 100));
+        backend.Entries.Add(new ScanEntry("late.txt", NodeKind.File, 200, 200));
 
         FileSystemScanner scanner = new(backend, null);
         string root = FakeRoot(nameof(PreviewPublishedBeforeCompletion_AndFinalKeepsIds));
@@ -84,7 +84,7 @@ public class ScanPreviewTests
     {
         SnapshotPublisher publisher = TestPublisher.Empty();
         GatedBackend backend = new(ScanBackend.Portable);
-        backend.Entries.Add(new ScanEntry("a.txt", NodeKind.File, 10, 10, null));
+        backend.Entries.Add(new ScanEntry("a.txt", NodeKind.File, 10, 10));
 
         Task<ScanResult> scan = new FileSystemScanner(backend, null)
             .ScanAsync(FakeRoot(nameof(DefaultOptionsPublishNothingMidScan)), publisher, TestOptions.Verbose());
@@ -113,7 +113,7 @@ public class ScanPreviewTests
         TreemapSnapshot prior = publisher.Current;
 
         GatedBackend backend = new(ScanBackend.Portable);
-        backend.Entries.Add(new ScanEntry("early.txt", NodeKind.File, 100, 100, null));
+        backend.Entries.Add(new ScanEntry("early.txt", NodeKind.File, 100, 100));
 
         using CancellationTokenSource cts = new();
         Task<ScanResult> scan = new FileSystemScanner(backend, null)
@@ -147,7 +147,7 @@ public class ScanPreviewTests
         {
             ThrowAfterRelease = new IOException("the backend broke mid-scan"),
         };
-        backend.Entries.Add(new ScanEntry("early.txt", NodeKind.File, 100, 100, null));
+        backend.Entries.Add(new ScanEntry("early.txt", NodeKind.File, 100, 100));
 
         Task<ScanResult> scan = new FileSystemScanner(backend, null)
             .ScanAsync(FakeRoot(nameof(FailureAfterPreviewRestoresPriorMap)), publisher, PreviewOptions());
@@ -182,7 +182,7 @@ public class ScanPreviewTests
             Succeeds = false,
             FailureReason = "MFT unreadable",
         };
-        fast.Entries.Add(new ScanEntry("partial-from-mft.txt", NodeKind.File, 5000, 5000, null));
+        fast.Entries.Add(new ScanEntry("partial-from-mft.txt", NodeKind.File, 5000, 5000));
 
         Task<ScanResult> scan = new FileSystemScanner(null, fast)
             .ScanAsync(tree.Root, publisher, PreviewOptions(ScanBackendPreference.Auto));
@@ -225,7 +225,7 @@ public class ScanPreviewTests
         };
 
         GatedBackend backend = new(ScanBackend.Portable);
-        backend.Entries.Add(new ScanEntry("a.txt", NodeKind.File, 10, 10, null));
+        backend.Entries.Add(new ScanEntry("a.txt", NodeKind.File, 10, 10));
 
         Task<ScanResult> scan = new FileSystemScanner(backend, null)
             .ScanAsync(FakeRoot(nameof(PreviewSubscriberFailureFailsScanAndRestoresPriorMap)), publisher, PreviewOptions());
@@ -266,7 +266,7 @@ public class ScanPreviewTests
         };
 
         GatedBackend backend = new(ScanBackend.Portable);
-        backend.Entries.Add(new ScanEntry("a.txt", NodeKind.File, 10, 10, null));
+        backend.Entries.Add(new ScanEntry("a.txt", NodeKind.File, 10, 10));
 
         Task<ScanResult> scan = new FileSystemScanner(backend, null)
             .ScanAsync(FakeRoot(nameof(SubscriberOperationCanceledExceptionWithoutScanCancellationFailsScan)), publisher, PreviewOptions());
@@ -312,7 +312,7 @@ public class ScanPreviewTests
         };
 
         GatedBackend backend = new(ScanBackend.Portable);
-        backend.Entries.Add(new ScanEntry("early.txt", NodeKind.File, 100, 100, null));
+        backend.Entries.Add(new ScanEntry("early.txt", NodeKind.File, 100, 100));
 
         using CancellationTokenSource cts = new();
         FileSystemScanner scanner = new(backend, null);
@@ -342,7 +342,7 @@ public class ScanPreviewTests
             Assert.Same(prior.Root, publisher.Current.Root);
 
             // Identity survived the abort: the next scan still builds and commits.
-            backend.Entries.Add(new ScanEntry("later.txt", NodeKind.File, 50, 50, null));
+            backend.Entries.Add(new ScanEntry("later.txt", NodeKind.File, 50, 50));
             ScanResult second = await scanner.ScanAsync(
                 FakeRoot("blocked-subscriber-rescan"), options: TestOptions.Verbose());
             Assert.NotNull(TreeAssert.Find(second.Root, "later.txt"));
@@ -397,7 +397,7 @@ public class ScanPreviewTests
         publisher.Published += () => throw new IOException("legacy subscriber blew up");
 
         ScriptedBackend backend = new(ScanBackend.Portable);
-        backend.Entries.Add(new ScanEntry("a.txt", NodeKind.File, 10, 10, null));
+        backend.Entries.Add(new ScanEntry("a.txt", NodeKind.File, 10, 10));
 
         IOException error = await Assert.ThrowsAsync<IOException>(() => new FileSystemScanner(backend, null)
             .ScanAsync(FakeRoot(nameof(LegacyFinalPublishFailureLeavesPublisherAlone)), publisher, TestOptions.Verbose()));
@@ -418,7 +418,7 @@ public class ScanPreviewTests
         publisher.Published += () => throw new IOException("final subscriber blew up");
 
         ScriptedBackend backend = new(ScanBackend.Portable);
-        backend.Entries.Add(new ScanEntry("a.txt", NodeKind.File, 10, 10, null));
+        backend.Entries.Add(new ScanEntry("a.txt", NodeKind.File, 10, 10));
 
         // An interval the scan finishes well inside, so no preview can fire: only
         // the final publish throws, and the opt-in restore must still run.
@@ -437,7 +437,7 @@ public class ScanPreviewTests
     {
         SnapshotPublisher publisher = PublisherWithSource("prior-source");
         GatedBackend backend = new(ScanBackend.Portable);
-        backend.Entries.Add(new ScanEntry("early.txt", NodeKind.File, 100, 100, null));
+        backend.Entries.Add(new ScanEntry("early.txt", NodeKind.File, 100, 100));
 
         Task<ScanResult> scan = new FileSystemScanner(backend, null)
             .ScanAsync(FakeRoot(nameof(PreviewAndFinalCarryTheScannedSource)), publisher, PreviewOptions());
@@ -467,7 +467,7 @@ public class ScanPreviewTests
         TreemapSnapshot prior = publisher.Current;
 
         GatedBackend backend = new(ScanBackend.Portable);
-        backend.Entries.Add(new ScanEntry("early.txt", NodeKind.File, 100, 100, null));
+        backend.Entries.Add(new ScanEntry("early.txt", NodeKind.File, 100, 100));
 
         using CancellationTokenSource cts = new();
         Task<ScanResult> scan = new FileSystemScanner(backend, null)
@@ -503,7 +503,7 @@ public class ScanPreviewTests
             Succeeds = false,
             FailureReason = "MFT unreadable",
         };
-        fast.Entries.Add(new ScanEntry("partial-from-mft.txt", NodeKind.File, 5000, 5000, null));
+        fast.Entries.Add(new ScanEntry("partial-from-mft.txt", NodeKind.File, 5000, 5000));
 
         StagedPortableBackend portable = new();
         Task<ScanResult> scan = new FileSystemScanner(portable, fast)
@@ -550,10 +550,10 @@ public class ScanPreviewTests
             Succeeds = false,
             FailureReason = "MFT unreadable",
         };
-        fast.Entries.Add(new ScanEntry("ghost.txt", NodeKind.File, 5000, 5000, null));
+        fast.Entries.Add(new ScanEntry("ghost.txt", NodeKind.File, 5000, 5000));
 
         ScriptedBackend portable = new(ScanBackend.Portable);
-        portable.Entries.Add(new ScanEntry("real.txt", NodeKind.File, 77, 77, null));
+        portable.Entries.Add(new ScanEntry("real.txt", NodeKind.File, 77, 77));
 
         // One root for both scans, so absolute paths - and therefore ids - are
         // directly comparable across the abandonment and the rescan.
@@ -585,7 +585,7 @@ public class ScanPreviewTests
         // scan shows it for real, it must get a fresh id; the accepted path keeps
         // its committed one. The fast decline replays empty and immediate.
         fast.Entries.Clear();
-        portable.Entries.Add(new ScanEntry("ghost.txt", NodeKind.File, 5000, 5000, null));
+        portable.Entries.Add(new ScanEntry("ghost.txt", NodeKind.File, 5000, 5000));
 
         ScanResult second = await scanner.ScanAsync(root, options: TestOptions.Verbose(ScanBackendPreference.Auto));
 
@@ -627,7 +627,7 @@ public class ScanPreviewTests
         publisher.Published += () => Interlocked.Increment(ref publishes);
 
         GatedBackend backend = new(ScanBackend.Portable);
-        backend.Entries.Add(new ScanEntry("a.txt", NodeKind.File, 10, 10, null));
+        backend.Entries.Add(new ScanEntry("a.txt", NodeKind.File, 10, 10));
 
         Task<ScanResult> scan = new FileSystemScanner(backend, null)
             .ScanAsync(FakeRoot(nameof(UnchangedEntriesAreNotRepublished)), publisher, PreviewOptions());
@@ -653,8 +653,8 @@ public class ScanPreviewTests
     public async Task ZeroIntervalCompletesOnATinyBackend()
     {
         ScriptedBackend backend = new(ScanBackend.Portable);
-        backend.Entries.Add(new ScanEntry("a.txt", NodeKind.File, 5, 5, null));
-        backend.Entries.Add(new ScanEntry("b.txt", NodeKind.File, 7, 7, null));
+        backend.Entries.Add(new ScanEntry("a.txt", NodeKind.File, 5, 5));
+        backend.Entries.Add(new ScanEntry("b.txt", NodeKind.File, 7, 7));
 
         SnapshotPublisher publisher = TestPublisher.Empty();
         ScanOptions options = PreviewOptions() with { SnapshotInterval = TimeSpan.Zero };
@@ -694,7 +694,7 @@ public class ScanPreviewTests
     public async Task SubMillisecondIntervalCompletesOnATinyBackend()
     {
         ScriptedBackend backend = new(ScanBackend.Portable);
-        backend.Entries.Add(new ScanEntry("a.txt", NodeKind.File, 5, 5, null));
+        backend.Entries.Add(new ScanEntry("a.txt", NodeKind.File, 5, 5));
 
         SnapshotPublisher publisher = TestPublisher.Empty();
         ScanOptions options = PreviewOptions() with { SnapshotInterval = TimeSpan.FromTicks(1) };
@@ -712,9 +712,9 @@ public class ScanPreviewTests
         TreemapSnapshot prior = publisher.Current;
 
         GatedBackend backend = new(ScanBackend.Portable);
-        backend.Entries.Add(new ScanEntry("a.txt", NodeKind.File, 10, 10, null));
-        backend.Entries.Add(new ScanEntry("b.txt", NodeKind.File, 20, 20, null));
-        backend.Entries.Add(new ScanEntry(Path.Combine("sub", "c.txt"), NodeKind.File, 30, 30, null));
+        backend.Entries.Add(new ScanEntry("a.txt", NodeKind.File, 10, 10));
+        backend.Entries.Add(new ScanEntry("b.txt", NodeKind.File, 20, 20));
+        backend.Entries.Add(new ScanEntry(Path.Combine("sub", "c.txt"), NodeKind.File, 30, 30));
 
         FileSystemScanner scanner = new(backend, null);
         int faults = 0;
@@ -777,7 +777,7 @@ public class ScanPreviewTests
         };
 
         GatedBackend backend = new(ScanBackend.Portable);
-        backend.Entries.Add(new ScanEntry("a.txt", NodeKind.File, 10, 10, null));
+        backend.Entries.Add(new ScanEntry("a.txt", NodeKind.File, 10, 10));
 
         FileSystemScanner scanner = new(backend, null);
         string scanRoot = FakeRoot(nameof(PreviewSubscriberOomAfterPublishFailsScanAndRestoresPriorMap));
@@ -875,11 +875,11 @@ public class ScanPreviewTests
             failureReason = null;
             request.CancellationToken.ThrowIfCancellationRequested();
 
-            Assert.True(collector.TryAdd("first.txt", NodeKind.File, 10, 10, null));
+            Assert.True(collector.TryAdd("first.txt", NodeKind.File, 10, 10));
             Entered.Set();
             ReleaseSecond.Wait(System.Threading.Timeout.InfiniteTimeSpan, request.CancellationToken);
             request.CancellationToken.ThrowIfCancellationRequested();
-            Assert.True(collector.TryAdd("second.txt", NodeKind.File, 20, 20, null));
+            Assert.True(collector.TryAdd("second.txt", NodeKind.File, 20, 20));
             return true;
         }
     }
@@ -902,7 +902,7 @@ public class ScanPreviewTests
             Entered.Set();
             Release.Wait(System.Threading.Timeout.InfiniteTimeSpan, request.CancellationToken);
             request.CancellationToken.ThrowIfCancellationRequested();
-            Assert.True(collector.TryAdd("real.txt", NodeKind.File, 77, 77, null));
+            Assert.True(collector.TryAdd("real.txt", NodeKind.File, 77, 77));
             return true;
         }
     }
@@ -935,7 +935,7 @@ public class ScanPreviewTests
             foreach (ScanEntry entry in Entries)
             {
                 request.CancellationToken.ThrowIfCancellationRequested();
-                if (!collector.TryAdd(entry.RelativePath, entry.Kind, entry.LogicalSize, entry.PhysicalSize, entry.LastWriteTime))
+                if (!collector.TryAdd(entry.RelativePath, entry.Kind, entry.LogicalSize, entry.PhysicalSize))
                 {
                     break;
                 }
@@ -984,13 +984,13 @@ public class ScanPreviewTests
             failureReason = null;
             request.CancellationToken.ThrowIfCancellationRequested();
 
-            Assert.True(collector.TryAdd("first.txt", NodeKind.File, 10, 10, null));
+            Assert.True(collector.TryAdd("first.txt", NodeKind.File, 10, 10));
             Entered.Set();
 
             ContinueSecond.Wait(System.Threading.Timeout.InfiniteTimeSpan, request.CancellationToken);
             request.CancellationToken.ThrowIfCancellationRequested();
 
-            Assert.True(collector.TryAdd("second.txt", NodeKind.File, 20, 20, null));
+            Assert.True(collector.TryAdd("second.txt", NodeKind.File, 20, 20));
             AddedSecond.Set();
 
             Release.Wait(System.Threading.Timeout.InfiniteTimeSpan, request.CancellationToken);

@@ -206,6 +206,9 @@ never followed; a link selected as the root is rejected.
 
 The in-memory tree stores basenames and shares immutable file nodes across previews.
 Finalization releases working dictionaries as it freezes folders. Snapshot lookups
+A rescan takes node ids from the previous tree, so a scanner keeps its last result
+alive until the next one finishes. Names that differ only in case are separate
+entries on every platform, as in a case-sensitive Windows directory.
 use compact pages for dense IDs and a dictionary for sparse IDs. Large scans slow
 previews to reduce allocation pressure. If an intermediate preview runs out of
 memory before publication, previews pause and enumeration continues toward the

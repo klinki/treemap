@@ -9,12 +9,12 @@ public class RendererTests
 {
     private static TreemapNode SampleTree()
     {
-        TreemapNode leafA = TreemapNode.Create(10, "a.dll", NodeKind.File, 5_000, 5_000, null, 1);
-        TreemapNode leafB = TreemapNode.Create(11, "b.dll", NodeKind.File, 3_000, 3_000, null, 2);
-        TreemapNode folder = TreemapNode.Create(9, "inner", NodeKind.Folder, 0, 0, null, 0, [leafA, leafB]);
+        TreemapNode leafA = TreemapNode.Create(10, "a.dll", NodeKind.File, 5_000, 5_000, 1);
+        TreemapNode leafB = TreemapNode.Create(11, "b.dll", NodeKind.File, 3_000, 3_000, 2);
+        TreemapNode folder = TreemapNode.Create(9, "inner", NodeKind.Folder, 0, 0, 0, [leafA, leafB]);
         TreemapNode free = TreemapNode.Create(8, "free", NodeKind.FreeSpace, 4_000, 4_000);
 
-        return TreemapNode.Create(1, "root", NodeKind.Drive, 0, 0, null, 0, [folder, free]);
+        return TreemapNode.Create(1, "root", NodeKind.Drive, 0, 0, 0, [folder, free]);
     }
 
     private static LayoutResult Layout() =>
@@ -186,10 +186,10 @@ public class RendererTests
     [Fact]
     public void TweenedFrameRenders()
     {
-        TreemapNode before = TreemapNode.Create(1, "root", NodeKind.Drive, 0, 0, null, 0,
+        TreemapNode before = TreemapNode.Create(1, "root", NodeKind.Drive, 0, 0, 0,
             [TreemapNode.Create(2, "x", NodeKind.File, 100, 100)]);
 
-        TreemapNode after = TreemapNode.Create(1, "root", NodeKind.Drive, 0, 0, null, 0,
+        TreemapNode after = TreemapNode.Create(1, "root", NodeKind.Drive, 0, 0, 0,
             [
                 TreemapNode.Create(2, "x", NodeKind.File, 100, 100),
                 TreemapNode.Create(3, "y", NodeKind.File, 900, 900),
@@ -639,10 +639,10 @@ public class RendererTests
     private static class TreeBuilderLike
     {
         public static TreemapNode Folder()
-            => TreemapNode.Create(9, "inner", NodeKind.Folder, 0, 0, null, 0,
+            => TreemapNode.Create(9, "inner", NodeKind.Folder, 0, 0, 0,
             [
-                TreemapNode.Create(10, "a.dll", NodeKind.File, 5_000, 5_000, null, 1),
-                TreemapNode.Create(11, "b.dll", NodeKind.File, 3_000, 3_000, null, 2),
+                TreemapNode.Create(10, "a.dll", NodeKind.File, 5_000, 5_000, 1),
+                TreemapNode.Create(11, "b.dll", NodeKind.File, 3_000, 3_000, 2),
             ]);
     }
 
@@ -828,14 +828,14 @@ public class RendererTests
     [Fact]
     public void DepartingParentIsNotPaintedOverItsRetainedChild()
     {
-        TreemapNode before = TreemapNode.Create(1, "root", NodeKind.Drive, 0, 0, null, 0,
+        TreemapNode before = TreemapNode.Create(1, "root", NodeKind.Drive, 0, 0, 0,
             [
-                TreemapNode.Create(2, "wrap", NodeKind.Folder, 0, 0, null, 0,
-                    [TreemapNode.Create(3, "leaf.bin", NodeKind.File, 500, 500, null, 3)]),
+                TreemapNode.Create(2, "wrap", NodeKind.Folder, 0, 0, 0,
+                    [TreemapNode.Create(3, "leaf.bin", NodeKind.File, 500, 500, 3)]),
             ]);
 
-        TreemapNode after = TreemapNode.Create(1, "root", NodeKind.Drive, 0, 0, null, 0,
-            [TreemapNode.Create(3, "leaf.bin", NodeKind.File, 500, 500, null, 3)]);
+        TreemapNode after = TreemapNode.Create(1, "root", NodeKind.Drive, 0, 0, 0,
+            [TreemapNode.Create(3, "leaf.bin", NodeKind.File, 500, 500, 3)]);
 
         RectF bounds = new(0, 0, 120, 120);
         LayoutOptions options = new() { InnerPadding = 1f };

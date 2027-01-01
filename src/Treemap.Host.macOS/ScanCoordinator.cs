@@ -53,7 +53,7 @@ public sealed class ScanCoordinator : IDisposable
     private const int RootId = 1;
 
     private static TreemapNode PlaceholderRoot()
-        => TreemapNode.Create(RootId, "Nothing scanned yet", NodeKind.Folder, 0, 0, null, 0);
+        => TreemapNode.Create(RootId, "Nothing scanned yet", NodeKind.Folder, 0, 0, 0);
 
     private readonly object _gate = new();
     private readonly SnapshotPublisher _publisher = new(PlaceholderRoot());

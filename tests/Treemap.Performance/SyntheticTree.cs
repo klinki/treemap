@@ -76,7 +76,7 @@ public static class SyntheticTree
             roots.Add(BuildTopLevel(rng, ids, ref budget));
         }
 
-        return TreemapNode.Create(ids.Next(), "Local Disk (C:)", NodeKind.Drive, 0, 0, null, 0, roots);
+        return TreemapNode.Create(ids.Next(), "Local Disk (C:)", NodeKind.Drive, 0, 0, 0, roots);
     }
 
     private static TreemapNode BuildTopLevel(Rng rng, Ids ids, ref int budget)
@@ -118,7 +118,7 @@ public static class SyntheticTree
             profiles.Add(BuildFolder(rng, ids, user, userBudget, ref budget, maxDepth: 4, userProfile: true));
         }
 
-        return TreemapNode.Create(ids.Next(), "Users", NodeKind.Folder, 0, 0, null, 0, profiles);
+        return TreemapNode.Create(ids.Next(), "Users", NodeKind.Folder, 0, 0, 0, profiles);
     }
 
     private static TreemapNode BuildFolder(
@@ -162,7 +162,7 @@ public static class SyntheticTree
             }
         }
 
-        return TreemapNode.Create(ids.Next(), name, NodeKind.Folder, 0, 0, null, 0, children);
+        return TreemapNode.Create(ids.Next(), name, NodeKind.Folder, 0, 0, 0, children);
     }
 
     private static TreemapNode MakeFile(Rng rng, Ids ids)
@@ -183,7 +183,6 @@ public static class SyntheticTree
             NodeKind.File,
             size,
             size,
-            DateTimeOffset.UnixEpoch.AddSeconds(rng.Next(0, 1_700_000_000)),
             rng.Next(0, 10));
     }
 

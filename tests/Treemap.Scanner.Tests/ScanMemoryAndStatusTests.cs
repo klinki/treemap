@@ -35,11 +35,11 @@ public class ScanLazyStorageTests
         TreemapNode root = ScanTreeBuilder.Build(
             rootPath,
             [
-                new ScanEntry(Path.Combine("docs", "a.txt"), NodeKind.File, 100, 100, null),
-                new ScanEntry(Path.Combine("docs", "empty.txt"), NodeKind.File, 0, 0, null),
-                new ScanEntry(Path.Combine("docs", "nested", "deep.bin"), NodeKind.File, 50, 60, null),
-                new ScanEntry("loose.txt", NodeKind.File, 25, 25, null),
-                new ScanEntry("docs", NodeKind.Folder, 0, 0, null),
+                new ScanEntry(Path.Combine("docs", "a.txt"), NodeKind.File, 100, 100),
+                new ScanEntry(Path.Combine("docs", "empty.txt"), NodeKind.File, 0, 0),
+                new ScanEntry(Path.Combine("docs", "nested", "deep.bin"), NodeKind.File, 50, 60),
+                new ScanEntry("loose.txt", NodeKind.File, 25, 25),
+                new ScanEntry("docs", NodeKind.Folder, 0, 0),
             ],
             ids,
             CancellationToken.None);
@@ -71,7 +71,7 @@ public class ScanLazyStorageTests
         ScanEntry[] entries = new ScanEntry[Count];
         for (int i = 0; i < Count; i++)
         {
-            entries[i] = new ScanEntry($"file-{i:00000}.bin", NodeKind.File, 100, 100, null);
+            entries[i] = new ScanEntry($"file-{i:00000}.bin", NodeKind.File, 100, 100);
         }
 
         string rootPath = FakeRoot(nameof(BuildingTenThousandFlatFilesStaysWithinBudget));
@@ -125,8 +125,8 @@ public class ScanScopedIdentityTests
     {
         SnapshotPublisher publisher = TestPublisher.Empty();
         BlockingBackend backend = new(ScanBackend.Portable);
-        backend.Entries.Add(new ScanEntry(Path.Combine("sub", "inner.txt"), NodeKind.File, 100, 100, null));
-        backend.Entries.Add(new ScanEntry("top.txt", NodeKind.File, 50, 50, null));
+        backend.Entries.Add(new ScanEntry(Path.Combine("sub", "inner.txt"), NodeKind.File, 100, 100));
+        backend.Entries.Add(new ScanEntry("top.txt", NodeKind.File, 50, 50));
 
         string root = FakeRoot(nameof(DirectoryIdsSurvivePreviewFinalAndRescan));
         FileSystemScanner scanner = new(backend, null);
@@ -215,7 +215,7 @@ public class ScanScopedIdentityTests
         ids.BeginBuild(root);
         TreemapNode first = ScanTreeBuilder.Build(
             root,
-            [new ScanEntry("a/b.txt", NodeKind.File, 10, 10, null)],
+            [new ScanEntry("a/b.txt", NodeKind.File, 10, 10)],
             ids,
             CancellationToken.None);
         ids.Commit();
@@ -223,7 +223,7 @@ public class ScanScopedIdentityTests
         ids.BeginBuild(root);
         TreemapNode second = ScanTreeBuilder.Build(
             root,
-            [new ScanEntry("a\\b.txt", NodeKind.File, 10, 10, null)],
+            [new ScanEntry("a\\b.txt", NodeKind.File, 10, 10)],
             ids,
             CancellationToken.None);
         ids.Commit();
@@ -245,7 +245,7 @@ public class ScanScopedIdentityTests
         ids.BeginBuild(root);
         TreemapNode first = ScanTreeBuilder.Build(
             root,
-            [new ScanEntry(Path.Combine("Mixed", "x.txt"), NodeKind.File, 10, 10, null)],
+            [new ScanEntry(Path.Combine("Mixed", "x.txt"), NodeKind.File, 10, 10)],
             ids,
             CancellationToken.None);
         ids.Commit();
@@ -253,7 +253,7 @@ public class ScanScopedIdentityTests
         ids.BeginBuild(root);
         TreemapNode second = ScanTreeBuilder.Build(
             root,
-            [new ScanEntry(Path.Combine("mixed", "X.TXT"), NodeKind.File, 10, 10, null)],
+            [new ScanEntry(Path.Combine("mixed", "X.TXT"), NodeKind.File, 10, 10)],
             ids,
             CancellationToken.None);
         ids.Commit();
@@ -272,7 +272,7 @@ public class ScanScopedIdentityTests
         ids.BeginBuild(root);
         TreemapNode first = ScanTreeBuilder.Build(
             root,
-            [new ScanEntry("weird\\name.txt", NodeKind.File, 7, 7, null)],
+            [new ScanEntry("weird\\name.txt", NodeKind.File, 7, 7)],
             ids,
             CancellationToken.None);
         ids.Commit();
@@ -280,7 +280,7 @@ public class ScanScopedIdentityTests
         ids.BeginBuild(root);
         TreemapNode second = ScanTreeBuilder.Build(
             root,
-            [new ScanEntry("weird\\name.txt", NodeKind.File, 7, 7, null)],
+            [new ScanEntry("weird\\name.txt", NodeKind.File, 7, 7)],
             ids,
             CancellationToken.None);
         ids.Commit();
@@ -341,7 +341,7 @@ public class ScanScopedIdentityTests
             foreach (ScanEntry entry in Entries)
             {
                 request.CancellationToken.ThrowIfCancellationRequested();
-                if (!collector.TryAdd(entry.RelativePath, entry.Kind, entry.LogicalSize, entry.PhysicalSize, entry.LastWriteTime))
+                if (!collector.TryAdd(entry.RelativePath, entry.Kind, entry.LogicalSize, entry.PhysicalSize))
                 {
                     break;
                 }
@@ -372,7 +372,7 @@ public class ScanScopedIdentityTests
         {
             failureReason = null;
             request.CancellationToken.ThrowIfCancellationRequested();
-            Assert.True(collector.TryAdd("common.txt", NodeKind.File, 100, 100, null));
+            Assert.True(collector.TryAdd("common.txt", NodeKind.File, 100, 100));
 
             if (IsSecondRoot?.Invoke(request.RootPath) == true)
             {
@@ -403,10 +403,10 @@ public class ScanLiveBackendTests
             Succeeds = false,
             FailureReason = "MFT unreadable",
         };
-        fast.Entries.Add(new ScanEntry("partial-from-mft.txt", NodeKind.File, 5000, 5000, null));
+        fast.Entries.Add(new ScanEntry("partial-from-mft.txt", NodeKind.File, 5000, 5000));
 
         ScriptedBackend portable = new(ScanBackend.Portable);
-        portable.Entries.Add(new ScanEntry("real.txt", NodeKind.File, 100, 100, null));
+        portable.Entries.Add(new ScanEntry("real.txt", NodeKind.File, 100, 100));
 
         RecordingProgress progress = new();
         ScanResult result = await new FileSystemScanner(portable, fast)

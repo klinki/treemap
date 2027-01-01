@@ -14,7 +14,8 @@ internal sealed class ManagedScanTree
     {
         public string Name = string.Empty;
         public int Id;
-        public DateTimeOffset? LastWriteTime;
+        /// <summary>This folder in the last accepted tree, where its children's ids come from.</summary>
+        public TreemapNode? Prior;
         public Dictionary<string, Folder>? Subfolders;
         public Dictionary<string, TreemapNode>? Files;
         /// <summary>True once an explicit folder entry was recorded (inferred parents are false).</summary>
@@ -107,12 +108,10 @@ internal sealed class ManagedScanTree
             Folder child = new() { Name = name };
             if (ids is not null)
             {
-                // ReserveChild keeps the passed string as its key, so the stored basename,
-                // the sibling-index key and the id-map key are one shared reference.
-                child.Id = ids.ReserveChild(current.Id, name);
+                child.Id = ids.ReserveChild(current.Prior, name, out child.Prior);
             }
 
-            current.Subfolders ??= new Dictionary<string, Folder>(ScanPath.NameComparer);
+            current.Subfolders ??= new Dictionary<string, Folder>(ScanPath.SiblingComparer);
             current.Subfolders[name] = child;
             created++;
             nameLength += name.Length;
@@ -161,98 +160,73 @@ internal sealed class ManagedScanTree
 
     /// <summary>
     /// Adds a file leaf under <paramref name="parent"/>. The immutable node is created once
-    /// and stored directly: no separate record duplicates its name, sizes or timestamp.
+    /// and stored directly: no separate record duplicates its name or sizes.
     /// Replaces a same-named file (last wins); replaces a same-named subfolder (file wins
     /// when the file entry arrives last, dropping contradictory children, matching
-    /// ScanTreeBuilder.Materialise for the tree shape). A replaced subtree's descendant
-    /// ids are forgotten from the pending map via <see cref="ScanIdMap.ForgetSubtree"/>,
-    /// so a path absent from the returned tree gets a fresh id when it returns; the leaf
-    /// key itself is reused for the file, like the legacy builder reusing one node.
+    /// ScanTreeBuilder.Materialise for the tree shape). The leaf keeps the id of whatever
+    /// it replaces, like the legacy builder reusing one node.
     /// Returns true when this basename is new to the folder.
     /// </summary>
     public bool AddFile(
         Folder parent, string leafName, long logical, long physical,
-        DateTimeOffset? lastWrite, ScanIdMap? ids, long? layoutWeight = null)
+        ScanIdMap? ids, long? layoutWeight = null)
     {
-        bool isNew = parent.Files is null || !parent.Files.ContainsKey(leafName);
-
-        if (parent.Subfolders is not null && parent.Subfolders.TryGetValue(leafName, out Folder? dropped))
+        int? id = null;
+        bool isNew = true;
+        if (parent.Files is not null && parent.Files.TryGetValue(leafName, out TreemapNode? replaced))
         {
-            parent.Subfolders.Remove(leafName);
-            // Contradictory scripted order only: real backends never emit children
-            // under a file. Prune so the dropped descendants do not linger into the
-            // commit; without this the pending map would carry them into one extra
-            // accepted rescan and a restored child would reuse its old id.
-            ids?.ForgetSubtree(dropped.Id);
+            id = replaced.Id;
+            isNew = false;
+        }
+
+        // Contradictory scripted order only: real backends never emit children under a file.
+        if (parent.Subfolders is not null && parent.Subfolders.Remove(leafName, out Folder? dropped))
+        {
+            id = dropped.Id;
             isNew = true;
         }
 
-        int id = 0;
-        if (ids is not null)
-        {
-            id = ids.ReserveChild(parent.Id, leafName);
-        }
+        id ??= ids?.ReserveChild(parent.Prior, leafName, out _) ?? 0;
 
-        // The passed basename reference becomes the dictionary key, the id-map key and
-        // the node's name: one string, three references, no joined-path copy.
+        // The passed basename reference becomes the dictionary key and the node's name:
+        // one string, two references, no joined-path copy.
         // The explicit weight (a known allocation, possibly zero) rides along so
         // previews, the final tree and legacy entry round-trips all weigh alike.
-        TreemapNode node = TreemapNode.Create(id, leafName, NodeKind.File, logical, physical, lastWrite, layoutWeight: layoutWeight);
-        parent.Files ??= new Dictionary<string, TreemapNode>(ScanPath.NameComparer);
+        TreemapNode node = TreemapNode.Create(id.Value, leafName, NodeKind.File, logical, physical, layoutWeight: layoutWeight);
+        parent.Files ??= new Dictionary<string, TreemapNode>(ScanPath.SiblingComparer);
         parent.Files[leafName] = node;
         return isNew;
     }
 
     /// <summary>
-    /// Marks an explicit folder leaf, preserving its timestamp. Last wins: an inferred
-    /// folder gains the explicit timestamp, a duplicate explicit entry overwrites it, and
+    /// Marks an explicit folder leaf. An inferred folder is promoted in place, and
     /// a colliding file is replaced (folder wins when the folder entry arrives last),
     /// matching ScanTreeBuilder.Insert. Returns true when first recorded (caller counts
     /// the emission either way, matching the legacy flat list).
     /// </summary>
-    public bool AddFolderLeaf(Folder parent, string leafName, DateTimeOffset? lastWrite, ScanIdMap? ids, out Folder folder)
+    public bool AddFolderLeaf(Folder parent, string leafName, ScanIdMap? ids, out Folder folder)
     {
-        if (parent.Files is not null && parent.Files.ContainsKey(leafName))
-        {
-            // File-then-folder: the folder entry arrives last, so it replaces the file,
-            // like the legacy builder overwriting the leaf kind. The same
-            // (parentId, basename) key is re-reserved, so the leaf keeps its id across
-            // the kind change; a file has no descendants to prune.
-            parent.Files.Remove(leafName);
-            folder = new Folder { Name = leafName, Explicit = true, LastWriteTime = lastWrite };
-            if (ids is not null)
-            {
-                folder.Id = ids.ReserveChild(parent.Id, leafName);
-            }
-
-            parent.Subfolders ??= new Dictionary<string, Folder>(ScanPath.NameComparer);
-            parent.Subfolders[leafName] = folder;
-            return true;
-        }
-
         if (parent.Subfolders is not null && parent.Subfolders.TryGetValue(leafName, out Folder? existing))
         {
             folder = existing;
-            // Last wins for metadata, including the inferred-to-explicit transition and
-            // duplicate explicit entries. Frozen snapshots already copied the old value,
-            // so earlier previews keep what they captured.
-            existing.LastWriteTime = lastWrite;
-            if (existing.Explicit)
-            {
-                return false;
-            }
-
+            bool promoted = !existing.Explicit;
             existing.Explicit = true;
-            return true;
+            return promoted;
         }
 
-        folder = new Folder { Name = leafName, Explicit = true, LastWriteTime = lastWrite };
-        if (ids is not null)
+        folder = new Folder { Name = leafName, Explicit = true };
+        if (parent.Files is not null && parent.Files.Remove(leafName, out TreemapNode? replaced))
         {
-            folder.Id = ids.ReserveChild(parent.Id, leafName);
+            // File-then-folder: the folder entry arrives last, so it replaces the file,
+            // like the legacy builder overwriting the leaf kind, and keeps its id.
+            folder.Id = replaced.Id;
+        }
+        else if (ids is not null)
+        {
+            folder.Id = ids.ReserveChild(parent.Prior, leafName, out folder.Prior);
         }
 
-        parent.Subfolders ??= new Dictionary<string, Folder>(ScanPath.NameComparer);
+        parent.Subfolders ??= new Dictionary<string, Folder>(ScanPath.SiblingComparer);
         parent.Subfolders[leafName] = folder;
         return true;
     }
@@ -269,14 +243,13 @@ internal sealed class ManagedScanTree
     {
         public string Name = string.Empty;
         public int Id;
-        public DateTimeOffset? LastWriteTime;
         public bool Explicit;
         public FolderSnapshot[] Subfolders = [];
         public TreemapNode[] Files = [];
 
         public static FolderSnapshot Copy(Folder folder)
         {
-            FolderSnapshot snap = new() { Name = folder.Name, Id = folder.Id, LastWriteTime = folder.LastWriteTime, Explicit = folder.Explicit };
+            FolderSnapshot snap = new() { Name = folder.Name, Id = folder.Id, Explicit = folder.Explicit };
             if (folder.Subfolders is not null && folder.Subfolders.Count > 0)
             {
                 var subs = new FolderSnapshot[folder.Subfolders.Count];
@@ -326,7 +299,7 @@ internal sealed class ManagedScanTree
 
         return TreemapNode.Create(
             ScanIdMap.RootId, ScanTreeBuilder.RootName(rootPath), kind,
-            logical, physical, null, 0, children);
+            logical, physical, 0, children);
     }
 
     private static TreemapNode[] BuildChildren(FolderSnapshot snap, CancellationToken cancellationToken)
@@ -358,7 +331,7 @@ internal sealed class ManagedScanTree
             }
 
             kids[at++] = TreemapNode.Create(
-                sub.Id, sub.Name, NodeKind.Folder, logical, physical, sub.LastWriteTime, 0, grandchildren);
+                sub.Id, sub.Name, NodeKind.Folder, logical, physical, 0, grandchildren);
         }
 
         Array.Sort(kids, static (a, b) => string.CompareOrdinal(a.Name, b.Name));
@@ -390,7 +363,7 @@ internal sealed class ManagedScanTree
 
         return TreemapNode.Create(
             ScanIdMap.RootId, ScanTreeBuilder.RootName(rootPath), kind,
-            logical, physical, null, 0, children);
+            logical, physical, 0, children);
     }
 
     private static TreemapNode[] BuildChildrenDestructive(Folder folder, CancellationToken cancellationToken)
@@ -464,7 +437,7 @@ internal sealed class ManagedScanTree
                 }
 
                 kids[at++] = TreemapNode.Create(
-                    sub.Id, sub.Name, NodeKind.Folder, logical, physical, sub.LastWriteTime, 0, grandchildren);
+                    sub.Id, sub.Name, NodeKind.Folder, logical, physical, 0, grandchildren);
                 // Release the mutable folder as soon as its immutable node exists so a
                 // wide final build frees sibling subtrees incrementally.
                 subs[i] = null!;
@@ -500,7 +473,7 @@ internal sealed class ManagedScanTree
                 // as explicit. Reporting every LayoutSize as explicit would flip legacy
                 // parents into sum mode on rebuild.
                 yield return new ScanEntry(
-                    Join(prefix, node.Name), NodeKind.File, node.LogicalSize, node.PhysicalSize, node.LastWriteTime,
+                    Join(prefix, node.Name), NodeKind.File, node.LogicalSize, node.PhysicalSize,
                     node.HasExplicitLayoutWeight ? node.LayoutSize : null);
             }
         }
@@ -513,7 +486,7 @@ internal sealed class ManagedScanTree
                 // list; inferred parents exist for structure only.
                 if (sub.Explicit)
                 {
-                    yield return new ScanEntry(Join(prefix, sub.Name), NodeKind.Folder, 0, 0, sub.LastWriteTime);
+                    yield return new ScanEntry(Join(prefix, sub.Name), NodeKind.Folder, 0, 0);
                 }
 
                 prefix.Add(sub.Name);

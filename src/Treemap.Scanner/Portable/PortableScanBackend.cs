@@ -308,7 +308,6 @@ internal sealed class PortableScanBackend : IScanBackend
 
             long logical = 0;
             long physical = 0;
-            DateTimeOffset? lastWrite = null;
 
             if (isLink)
             {
@@ -321,7 +320,7 @@ internal sealed class PortableScanBackend : IScanBackend
                     ScanDiagnosticSeverity.Warning);
             }
             else if (!isDirectory &&
-                     !TryReadFile((FileInfo)entry, options, collector, out logical, out physical, out lastWrite))
+                     !TryReadFile((FileInfo)entry, options, collector, out logical, out physical))
             {
                 continue;
             }
@@ -329,8 +328,7 @@ internal sealed class PortableScanBackend : IScanBackend
             if (!collector.TryAdd(ScanPath.Join(prefix, entry.Name),
                     isDirectory ? NodeKind.Folder : NodeKind.File,
                     logical,
-                    physical,
-                    lastWrite))
+                    physical))
             {
                 // The budget is spent. Stop the walk rather than draining the remaining
                 // directories to find out nothing fits.
@@ -475,7 +473,7 @@ internal sealed class PortableScanBackend : IScanBackend
             if (!collector.TryAdd(
                     relative,
                     linkIsDirectory ? NodeKind.Folder : NodeKind.File,
-                    0, 0, null))
+                    0, 0))
             {
                 queue.Stop();
                 return false;
@@ -488,7 +486,7 @@ internal sealed class PortableScanBackend : IScanBackend
         {
             FileSystemIdentity identity = new(meta.Device, meta.Inode);
 
-            if (!collector.TryAdd(relative, NodeKind.Folder, 0, 0, meta.ModificationTime))
+            if (!collector.TryAdd(relative, NodeKind.Folder, 0, 0))
             {
                 queue.Stop();
                 return false;
@@ -545,7 +543,7 @@ internal sealed class PortableScanBackend : IScanBackend
             if (policy.StayOnFileSystem && meta.Device != policy.RootDevice)
             {
                 collector.NoteCrossDeviceSkip();
-                if (!collector.TryAdd(relative, NodeKind.File, 0, 0, meta.ModificationTime))
+                if (!collector.TryAdd(relative, NodeKind.File, 0, 0))
                 {
                     queue.Stop();
                     return false;
@@ -578,7 +576,7 @@ internal sealed class PortableScanBackend : IScanBackend
                 : null;
 
             if (!collector.TryAdd(
-                    relative, NodeKind.File, logical, physical, meta.ModificationTime,
+                    relative, NodeKind.File, logical, physical,
                     layoutWeight: weight, fileIdentity: identity))
             {
                 queue.Stop();
@@ -592,7 +590,7 @@ internal sealed class PortableScanBackend : IScanBackend
         // nor link: no contents exist to read, and none are. The name stays visible as
         // a zero entry; the count rides the bounded summary, not a per-entry note.
         collector.NoteSpecialFile();
-        if (!collector.TryAdd(relative, NodeKind.File, 0, 0, meta.ModificationTime))
+        if (!collector.TryAdd(relative, NodeKind.File, 0, 0))
         {
             queue.Stop();
             return false;
@@ -652,17 +650,14 @@ internal sealed class PortableScanBackend : IScanBackend
         ScanOptions options,
         ScanCollector collector,
         out long logical,
-        out long physical,
-        out DateTimeOffset? lastWrite)
+        out long physical)
     {
         logical = 0;
         physical = 0;
-        lastWrite = null;
 
         try
         {
             logical = file.Length < 0 ? 0 : file.Length;
-            lastWrite = new DateTimeOffset(DateTime.SpecifyKind(file.LastWriteTimeUtc, DateTimeKind.Utc));
 
             if (options.QueryAllocatedSize)
             {

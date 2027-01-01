@@ -41,8 +41,8 @@ public class ScanVolumeSpaceTests
     public async Task VolumeRootGetsFreeAndUnknownBlocks_WithMixedAllocationFallback()
     {
         ScriptedBackend backend = new(ScanBackend.Portable);
-        backend.Entries.Add(new ScanEntry("known.bin", NodeKind.File, 1_000, 2_000, null));
-        backend.Entries.Add(new ScanEntry("sparse.bin", NodeKind.File, 1_500, 0, null));
+        backend.Entries.Add(new ScanEntry("known.bin", NodeKind.File, 1_000, 2_000));
+        backend.Entries.Add(new ScanEntry("sparse.bin", NodeKind.File, 1_500, 0));
 
         ScanResult result = await VolumeScanner(backend, total: 10_000, free: 3_000)
             .ScanAsync(VolumeRoot, options: VolumeOptions());
@@ -69,7 +69,7 @@ public class ScanVolumeSpaceTests
     public async Task FileTotalsExcludeSpaceBlocks()
     {
         ScriptedBackend backend = new(ScanBackend.Portable);
-        backend.Entries.Add(new ScanEntry("a.bin", NodeKind.File, 1_000, 2_000, null));
+        backend.Entries.Add(new ScanEntry("a.bin", NodeKind.File, 1_000, 2_000));
 
         ScanResult result = await VolumeScanner(backend, total: 10_000, free: 3_000)
             .ScanAsync(VolumeRoot, options: VolumeOptions());
@@ -83,7 +83,7 @@ public class ScanVolumeSpaceTests
     public async Task SpaceBlocksAreIndependentlyOptional()
     {
         ScriptedBackend backend = new(ScanBackend.Portable);
-        backend.Entries.Add(new ScanEntry("a.bin", NodeKind.File, 1_000, 1_000, null));
+        backend.Entries.Add(new ScanEntry("a.bin", NodeKind.File, 1_000, 1_000));
 
         ScanResult noUnknown = await VolumeScanner(backend, total: 10_000, free: 3_000)
             .ScanAsync(VolumeRoot, options: VolumeOptions() with { IncludeUnknownSpace = false });
@@ -102,7 +102,7 @@ public class ScanVolumeSpaceTests
     public async Task UnavailableMetadataAddsNoBlocks()
     {
         ScriptedBackend backend = new(ScanBackend.Portable);
-        backend.Entries.Add(new ScanEntry("a.bin", NodeKind.File, 1_000, 1_000, null));
+        backend.Entries.Add(new ScanEntry("a.bin", NodeKind.File, 1_000, 1_000));
 
         ScanResult result = await new FileSystemScanner(backend, null, _ => null)
             .ScanAsync(VolumeRoot, options: VolumeOptions());
@@ -133,7 +133,7 @@ public class ScanVolumeSpaceTests
         ScriptedBackend backend = new(ScanBackend.Portable);
         for (int i = 0; i < 5; i++)
         {
-            backend.Entries.Add(new ScanEntry($"f{i}.bin", NodeKind.File, 1_000, 1_000, null));
+            backend.Entries.Add(new ScanEntry($"f{i}.bin", NodeKind.File, 1_000, 1_000));
         }
 
         ScanResult result = await VolumeScanner(backend, total: 100_000, free: 10_000)
@@ -150,8 +150,8 @@ public class ScanVolumeSpaceTests
     public async Task OvercountedHardLinksClampTheResidual()
     {
         ScriptedBackend backend = new(ScanBackend.Portable) { MarkExtraNamesAsHardLinks = true };
-        backend.Entries.Add(new ScanEntry(Path.Combine("one", "shared.bin"), NodeKind.File, 5_000, 5_000, null));
-        backend.Entries.Add(new ScanEntry(Path.Combine("two", "shared.bin"), NodeKind.File, 5_000, 5_000, null));
+        backend.Entries.Add(new ScanEntry(Path.Combine("one", "shared.bin"), NodeKind.File, 5_000, 5_000));
+        backend.Entries.Add(new ScanEntry(Path.Combine("two", "shared.bin"), NodeKind.File, 5_000, 5_000));
 
         // Used is 7000 but the two links represent 10000, so nothing is missing.
         ScanResult result = await VolumeScanner(backend, total: 10_000, free: 3_000)
@@ -167,8 +167,8 @@ public class ScanVolumeSpaceTests
     public async Task SaturatingTotalsCannotProduceANegativeResidual()
     {
         ScriptedBackend backend = new(ScanBackend.Portable);
-        backend.Entries.Add(new ScanEntry("huge-a.bin", NodeKind.File, long.MaxValue, long.MaxValue, null));
-        backend.Entries.Add(new ScanEntry("huge-b.bin", NodeKind.File, long.MaxValue, long.MaxValue, null));
+        backend.Entries.Add(new ScanEntry("huge-a.bin", NodeKind.File, long.MaxValue, long.MaxValue));
+        backend.Entries.Add(new ScanEntry("huge-b.bin", NodeKind.File, long.MaxValue, long.MaxValue));
 
         ScanResult result = await VolumeScanner(backend, total: 10_000, free: 3_000)
             .ScanAsync(VolumeRoot, options: VolumeOptions() with { MaxEntries = long.MaxValue });
@@ -181,7 +181,7 @@ public class ScanVolumeSpaceTests
     public async Task FreeBeyondTotalIsClampedToTheVolume()
     {
         ScriptedBackend backend = new(ScanBackend.Portable);
-        backend.Entries.Add(new ScanEntry("a.bin", NodeKind.File, 1_000, 1_000, null));
+        backend.Entries.Add(new ScanEntry("a.bin", NodeKind.File, 1_000, 1_000));
 
         ScanResult result = await VolumeScanner(backend, total: 10_000, free: 99_999)
             .ScanAsync(VolumeRoot, options: VolumeOptions());
@@ -199,7 +199,7 @@ public class ScanVolumeSpaceTests
     public async Task InvalidVolumeMetadataAddsNoBlocks()
     {
         ScriptedBackend backend = new(ScanBackend.Portable);
-        backend.Entries.Add(new ScanEntry("a.bin", NodeKind.File, 1_000, 1_000, null));
+        backend.Entries.Add(new ScanEntry("a.bin", NodeKind.File, 1_000, 1_000));
 
         ScanResult result = await VolumeScanner(backend, total: -5, free: -5)
             .ScanAsync(VolumeRoot, options: VolumeOptions());

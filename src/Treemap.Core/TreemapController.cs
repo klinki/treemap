@@ -1227,7 +1227,7 @@ public sealed class TreemapController
         long files = 0;
         TreemapNode? projected = ProjectNode(root, pattern, isRoot: true, ref files, cancellationToken);
         projected ??= TreemapNode.Create(
-            root.Id, root.Name, root.Kind, 0, 0, root.LastWriteTime, root.ColorGroup);
+            root.Id, root.Name, root.Kind, 0, 0, root.ColorGroup);
         return (projected, files);
     }
 
@@ -1274,12 +1274,11 @@ public sealed class TreemapController
         if (kept is null)
         {
             return isRoot ? TreemapNode.Create(
-                node.Id, node.Name, node.Kind, 0, 0, node.LastWriteTime, node.ColorGroup) : null;
+                node.Id, node.Name, node.Kind, 0, 0, node.ColorGroup) : null;
         }
 
         return TreemapNode.Create(
-            node.Id, node.Name, node.Kind, logical, physical,
-            node.LastWriteTime, node.ColorGroup, kept);
+            node.Id, node.Name, node.Kind, logical, physical, node.ColorGroup, kept);
     }
 
     private static long AddSaturating(long a, long b)

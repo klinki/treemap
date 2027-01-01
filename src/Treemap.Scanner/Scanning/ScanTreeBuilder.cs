@@ -109,7 +109,6 @@ internal static class ScanTreeBuilder
         leaf.LogicalSize = entry.LogicalSize;
         leaf.PhysicalSize = entry.PhysicalSize;
         leaf.LayoutWeight = entry.LayoutWeight;
-        leaf.LastWriteTime = entry.LastWriteTime;
     }
 
     /// <summary>
@@ -214,7 +213,7 @@ internal static class ScanTreeBuilder
             long size = node.Kind == NodeKind.File ? node.LogicalSize : 0;
             long allocated = node.Kind == NodeKind.File ? node.PhysicalSize : 0;
             long? weight = node.Kind == NodeKind.File ? node.LayoutWeight : null;
-            return TreemapNode.Create(node.Id, node.Name, node.Kind, size, allocated, node.LastWriteTime, layoutWeight: weight);
+            return TreemapNode.Create(node.Id, node.Name, node.Kind, size, allocated, layoutWeight: weight);
         }
 
         TreemapNode[] children = new TreemapNode[node.Children.Count];
@@ -240,7 +239,7 @@ internal static class ScanTreeBuilder
         // The node keeps its kind, so a volume root stays a Drive instead of being flattened
         // into a Folder. When both totals come out 0 (a tree of empty files) Create still
         // re-sums, which lands on the same answer.
-        return TreemapNode.Create(node.Id, node.Name, node.Kind, logical, physical, node.LastWriteTime, 0, children);
+        return TreemapNode.Create(node.Id, node.Name, node.Kind, logical, physical, 0, children);
     }
 
     /// <summary>
@@ -265,8 +264,6 @@ internal static class ScanTreeBuilder
 
         /// <summary>Explicit layout weight for a file leaf, or null for the legacy rule.</summary>
         public long? LayoutWeight { get; set; }
-
-        public DateTimeOffset? LastWriteTime { get; set; }
 
         public int Id { get; set; }
 

@@ -40,10 +40,10 @@ public class ScanMemoryBudgetTests
     {
         using TempTree tree = new(nameof(LongPathsAndInferredParentsConsumeMoreBudget));
         string prefix = Path.Combine(Enumerable.Repeat(new string('x', 100), 5).ToArray());
-        // Sized between the flat total (~27KB) and the deep total (~31KB) under the
+        // Sized between the flat total (~23KB) and the deep total (~26KB) under the
         // current table, so the flat scan completes while the deep one stops early.
-        ScanResult flat = await new FileSystemScanner(Files(), null).ScanAsync(tree.Root, options: Options(28_000));
-        ScanResult deep = await new FileSystemScanner(Files(prefix), null).ScanAsync(tree.Root, options: Options(28_000));
+        ScanResult flat = await new FileSystemScanner(Files(), null).ScanAsync(tree.Root, options: Options(24_500));
+        ScanResult deep = await new FileSystemScanner(Files(prefix), null).ScanAsync(tree.Root, options: Options(24_500));
 
         Assert.InRange(deep.FileCount, 1, flat.FileCount - 1);
         Assert.Contains("memory budget", deep.IncompleteReason!, StringComparison.Ordinal);
@@ -58,7 +58,7 @@ public class ScanMemoryBudgetTests
         ScriptedBackend folders = new(ScanBackend.Portable);
         for (int i = 0; i < 100; i++)
         {
-            folders.Entries.Add(new ScanEntry($"d{i:D3}", NodeKind.Folder, 0, 0, null));
+            folders.Entries.Add(new ScanEntry($"d{i:D3}", NodeKind.Folder, 0, 0));
         }
 
         string deepRoot = Path.Combine(tree.Root, Path.Combine(Enumerable.Repeat(new string('x', 100), 20).ToArray()));
@@ -78,7 +78,7 @@ public class ScanMemoryBudgetTests
         fast.Succeeds = false;
         fast.FailureReason = "unreadable MFT";
         ScriptedBackend portable = new(ScanBackend.Portable);
-        portable.Entries.Add(new ScanEntry("real.txt", NodeKind.File, 100, 100, null));
+        portable.Entries.Add(new ScanEntry("real.txt", NodeKind.File, 100, 100));
 
         ScanResult result = await new FileSystemScanner(portable, fast).ScanAsync(
             tree.Root, options: Options(4096) with { Backend = ScanBackendPreference.Auto });
@@ -223,7 +223,7 @@ public class ScanMemoryBudgetTests
         ScriptedBackend backend = new(id);
         for (int i = 0; i < 100; i++)
         {
-            backend.Entries.Add(new ScanEntry(Path.Combine(prefix, $"f{i:D3}.bin"), NodeKind.File, 100, 100, null));
+            backend.Entries.Add(new ScanEntry(Path.Combine(prefix, $"f{i:D3}.bin"), NodeKind.File, 100, 100));
         }
 
         return backend;
@@ -236,7 +236,7 @@ public class ScanMemoryBudgetTests
         public bool TryRun(ScanRequest request, ScanCollector collector, out string? failureReason)
         {
             failureReason = null;
-            if (!collector.TryAdd("first.bin", NodeKind.File, 100, 100, null))
+            if (!collector.TryAdd("first.bin", NodeKind.File, 100, 100))
             {
                 return true;
             }
@@ -246,7 +246,7 @@ public class ScanMemoryBudgetTests
             for (int i = 0; i < 100; i++)
             {
                 request.CancellationToken.ThrowIfCancellationRequested();
-                if (!collector.TryAdd($"later{i:D3}.bin", NodeKind.File, 100, 100, null))
+                if (!collector.TryAdd($"later{i:D3}.bin", NodeKind.File, 100, 100))
                 {
                     break;
                 }

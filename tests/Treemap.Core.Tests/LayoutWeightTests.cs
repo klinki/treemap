@@ -73,7 +73,7 @@ public class LayoutWeightTests
         TreemapNode sparse = TreemapNode.Create(
             3, "sparse.bin", NodeKind.File, logicalSize: 1_000, physicalSize: 0, layoutWeight: 0);
         TreemapNode stale = TreemapNode.Create(
-            2, "stale", NodeKind.Folder, 5, 5, null, 0, new List<TreemapNode> { sparse });
+            2, "stale", NodeKind.Folder, 5, 5, 0, new List<TreemapNode> { sparse });
 
         TreemapNode aggregated = TreemapNode.WithAggregatedSizes(stale);
 
@@ -115,7 +115,7 @@ public class LayoutWeightTests
         TreemapNode sparse = TreemapNode.Create(
             2, "sparse.bin", NodeKind.File, logicalSize: 1_000_000, physicalSize: 0, layoutWeight: 0);
         TreemapNode real = TreeBuilder.File(3, "real.bin", 4_096);
-        TreemapNode root = TreemapNode.Create(1, "root", NodeKind.Folder, 0, 0, null, 0, [sparse, real]);
+        TreemapNode root = TreemapNode.Create(1, "root", NodeKind.Folder, 0, 0, 0, [sparse, real]);
 
         SnapshotPublisher publisher = new(root);
         publisher.Publish(root);
@@ -139,7 +139,7 @@ public class LayoutWeightTests
     {
         TreemapNode rounded = TreemapNode.Create(2, "rounded.bin", NodeKind.File, logicalSize: 5, physicalSize: 10);
         TreemapNode plain = TreemapNode.Create(3, "plain.bin", NodeKind.File, logicalSize: 7, physicalSize: 7);
-        TreemapNode root = TreemapNode.Create(1, "root", NodeKind.Folder, 0, 0, null, 0, [rounded, plain]);
+        TreemapNode root = TreemapNode.Create(1, "root", NodeKind.Folder, 0, 0, 0, [rounded, plain]);
 
         Assert.Equal(12, root.LogicalSize);
         Assert.Equal(17, root.PhysicalSize);
@@ -163,7 +163,7 @@ public class LayoutWeightTests
         Assert.False(allocated.HasExplicitLayoutWeight);
         Assert.False(unallocated.HasExplicitLayoutWeight);
 
-        TreemapNode root = TreemapNode.Create(1, "root", NodeKind.Folder, 0, 0, null, 0, [allocated, unallocated]);
+        TreemapNode root = TreemapNode.Create(1, "root", NodeKind.Folder, 0, 0, 0, [allocated, unallocated]);
 
         Assert.Equal(500, root.LogicalSize);
         Assert.Equal(100, root.PhysicalSize);
@@ -184,7 +184,7 @@ public class LayoutWeightTests
             3, "sparse.bin", NodeKind.File, logicalSize: 300, physicalSize: 0, layoutWeight: 0);
         Assert.True(sparse.HasExplicitLayoutWeight);
 
-        TreemapNode root = TreemapNode.Create(1, "root", NodeKind.Folder, 0, 0, null, 0, [legacy, sparse]);
+        TreemapNode root = TreemapNode.Create(1, "root", NodeKind.Folder, 0, 0, 0, [legacy, sparse]);
 
         // Sum of weights (100 + 0), not legacy DisplaySize(500, 100) = 100 by coincidence
         // here; use distinct numbers so the two rules diverge in the other test.
@@ -193,7 +193,7 @@ public class LayoutWeightTests
 
         // A genuinely divergent mix: legacy child weighing 300 plus a known-zero.
         TreemapNode big = TreemapNode.Create(4, "big.bin", NodeKind.File, logicalSize: 300, physicalSize: 0);
-        TreemapNode mixed = TreemapNode.Create(5, "mixed", NodeKind.Folder, 0, 0, null, 0, [big, sparse]);
+        TreemapNode mixed = TreemapNode.Create(5, "mixed", NodeKind.Folder, 0, 0, 0, [big, sparse]);
         Assert.Equal(300, mixed.LayoutSize);
         Assert.True(mixed.HasExplicitLayoutWeight);
         Assert.Equal(300, TreemapNode.WithAggregatedSizes(mixed).LayoutSize);
@@ -204,7 +204,7 @@ public class LayoutWeightTests
     {
         TreemapNode child = TreemapNode.Create(2, "a.bin", NodeKind.File, logicalSize: 100, physicalSize: 100);
         TreemapNode root = TreemapNode.Create(
-            1, "root", NodeKind.Folder, 0, 0, null, 0, [child], layoutWeight: 42);
+            1, "root", NodeKind.Folder, 0, 0, 0, [child], layoutWeight: 42);
 
         Assert.Equal(42, root.LayoutSize);
         Assert.True(root.HasExplicitLayoutWeight);

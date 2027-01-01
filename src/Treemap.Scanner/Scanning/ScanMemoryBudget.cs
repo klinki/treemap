@@ -17,25 +17,22 @@ internal static class ScanMemoryBudget
     /// <summary>
     /// Retained cost of one file: single shared immutable node (~80), basename
     /// string overhead (~24 plus 2 per char below), one sibling-dictionary entry
-    /// (~32), one id-map entry (~40) and one snapshot-index entry (~32), plus
-    /// alignment/resize slack. Ancestor folders are charged once when created,
-    /// never again per sibling. A rescan peak holds the committed map plus the
-    /// growing pending map and old plus current snapshots; previews add transient
-    /// reference arrays per folder plus frozen child arrays (see FileSystemScanner).
+    /// (~32) and one snapshot-index entry (~32), plus alignment/resize slack.
+    /// Ancestor folders are charged once when created, never again per sibling. A
+    /// rescan peak holds the old and the growing tree; previews add transient reference arrays per folder plus frozen child arrays (see FileSystemScanner).
     /// </summary>
-    public static long EstimateFile(int nameLength) => 256L + (2L * nameLength);
+    public static long EstimateFile(int nameLength) => 216L + (2L * nameLength);
 
     /// <summary>
     /// Retained cost of one newly created folder: mutable folder (~64) plus its
     /// final immutable node (~80), basename overhead (~24 plus 2 per char), one
-    /// parent-dictionary entry (~32), one id-map entry (~40), one snapshot-index
-    /// entry (~32) and amortised child-dictionary objects (~80), plus resize
-    /// slack. Charged once per folder. Duplicate emissions still claim a budget
+    /// parent-dictionary entry (~32), one snapshot-index entry (~32) and amortised
+    /// child-dictionary objects (~80), plus resize slack. Charged once per folder. Duplicate emissions still claim a budget
     /// unit and count toward MaxEntries (legacy per-emission semantics) but
     /// allocate no second folder. Folder entries also carry transient
     /// absolute-path workspace (2 per root char) charged by the collector.
     /// </summary>
-    public static long EstimateFolder(int nameLength) => 512L + (2L * nameLength);
+    public static long EstimateFolder(int nameLength) => 480L + (2L * nameLength);
 
     public static long EstimateEntry(string path)
     {

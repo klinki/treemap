@@ -52,7 +52,7 @@ public sealed class DisplayPreparationCoordinatorTests
             children.Add(TreemapNode.Create(Id, Name, NodeKind.File, 100, 100));
         }
 
-        TreemapNode root = TreemapNode.Create(1, "root", NodeKind.Folder, 0, 0, null, 0, children);
+        TreemapNode root = TreemapNode.Create(1, "root", NodeKind.Folder, 0, 0, 0, children);
         return new TreemapSnapshot(root, 1, DateTimeOffset.UtcNow, rootPath);
     }
 

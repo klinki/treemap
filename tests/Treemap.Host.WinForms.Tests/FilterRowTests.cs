@@ -245,10 +245,10 @@ public class FilterRowTests
     /// A tree whose single matching file is large enough to separate the binary
     /// map formatter from the old decimal one (286.1 MB vs 300 MB).
     /// </summary>
-    private static TreemapNode BigRoot() => TreemapNode.Create(1, "C:", NodeKind.Drive, 0, 0, null, 0,
+    private static TreemapNode BigRoot() => TreemapNode.Create(1, "C:", NodeKind.Drive, 0, 0, 0,
     [
-        TreemapNode.Create(3, "big.mp4", NodeKind.File, 300_000_000, 300_000_000, null, 0),
-        TreemapNode.Create(8, "b.txt", NodeKind.File, 100, 100, null, 0),
+        TreemapNode.Create(3, "big.mp4", NodeKind.File, 300_000_000, 300_000_000, 0),
+        TreemapNode.Create(8, "b.txt", NodeKind.File, 100, 100, 0),
     ]);
 
     private static void MouseMove(ScanShell shell, Point at)

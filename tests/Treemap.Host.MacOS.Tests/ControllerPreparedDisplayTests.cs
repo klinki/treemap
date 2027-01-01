@@ -12,9 +12,9 @@ public sealed class ControllerPreparedDisplayTests
 {
     private static SnapshotPublisher Publisher()
     {
-        TreemapNode root = TreemapNode.Create(1, "root", NodeKind.Folder, 0, 0, null, 0, new[]
+        TreemapNode root = TreemapNode.Create(1, "root", NodeKind.Folder, 0, 0, 0, new[]
         {
-            TreemapNode.Create(2, "docs", NodeKind.Folder, 0, 0, null, 0, new[]
+            TreemapNode.Create(2, "docs", NodeKind.Folder, 0, 0, 0, new[]
             {
                 TreemapNode.Create(4, "a.txt", NodeKind.File, 1000, 1000),
                 TreemapNode.Create(5, "b.bin", NodeKind.File, 2000, 2000),
@@ -35,7 +35,7 @@ public sealed class ControllerPreparedDisplayTests
     }
 
     private static TreemapNode ReplacementRoot() => TreemapNode.Create(
-        20, "new-root", NodeKind.Folder, 0, 0, null, 0, new[]
+        20, "new-root", NodeKind.Folder, 0, 0, 0, new[]
         {
             TreemapNode.Create(21, "new.txt", NodeKind.File, 400, 400),
         });

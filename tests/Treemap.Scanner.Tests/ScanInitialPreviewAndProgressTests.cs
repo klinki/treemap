@@ -141,7 +141,7 @@ public class ScanInitialPreviewAndProgressTests
         TreemapSnapshot prior = publisher.Current;
 
         VolumeGatedBackend backend = new(ScanBackend.Portable);
-        backend.Entries.Add(new ScanEntry("found.bin", NodeKind.File, 1_000, 1_000, null));
+        backend.Entries.Add(new ScanEntry("found.bin", NodeKind.File, 1_000, 1_000));
 
         using CancellationTokenSource cts = new();
         Task<ScanResult> scan = VolumeScanner(backend, total: 10_000, free: 3_000)
@@ -176,7 +176,7 @@ public class ScanInitialPreviewAndProgressTests
         {
             ThrowAfterRelease = new IOException("volume backend broke"),
         };
-        backend.Entries.Add(new ScanEntry("found.bin", NodeKind.File, 1_000, 1_000, null));
+        backend.Entries.Add(new ScanEntry("found.bin", NodeKind.File, 1_000, 1_000));
 
         Task<ScanResult> scan = VolumeScanner(backend, total: 10_000, free: 3_000)
             .ScanAsync(VolumeRoot, publisher, PreviewOptions());
@@ -212,7 +212,7 @@ public class ScanInitialPreviewAndProgressTests
         };
 
         VolumeGatedBackend backend = new(ScanBackend.Portable);
-        backend.Entries.Add(new ScanEntry("a.bin", NodeKind.File, 10, 10, null));
+        backend.Entries.Add(new ScanEntry("a.bin", NodeKind.File, 10, 10));
 
         FileSystemScanner scanner = VolumeScanner(backend, total: 10_000, free: 3_000);
         IOException error = await Assert.ThrowsAsync<IOException>(
@@ -225,7 +225,7 @@ public class ScanInitialPreviewAndProgressTests
 
         // Identity was aborted, not committed: the next scan still builds.
         ScriptedBackend retry = new(ScanBackend.Portable);
-        retry.Entries.Add(new ScanEntry("b.bin", NodeKind.File, 5, 5, null));
+        retry.Entries.Add(new ScanEntry("b.bin", NodeKind.File, 5, 5));
         SnapshotPublisher secondPublisher = TestPublisher.Empty();
         ScanResult second = await VolumeScanner(retry, total: 10_000, free: 3_000)
             .ScanAsync(VolumeRoot, secondPublisher, TestOptions.Verbose());
@@ -276,7 +276,7 @@ public class ScanInitialPreviewAndProgressTests
     {
         SnapshotPublisher publisher = TestPublisher.Empty();
         VolumeGatedBackend backend = new(ScanBackend.Portable);
-        backend.Entries.Add(new ScanEntry("a.bin", NodeKind.File, 1_000, 1_000, null));
+        backend.Entries.Add(new ScanEntry("a.bin", NodeKind.File, 1_000, 1_000));
 
         Task<ScanResult> scan = VolumeScanner(backend, total: 10_000, free: 3_000)
             .ScanAsync(VolumeRoot, publisher, TestOptions.Verbose());
@@ -305,7 +305,7 @@ public class ScanInitialPreviewAndProgressTests
     {
         SnapshotPublisher publisher = TestPublisher.Empty();
         VolumeGatedBackend backend = new(ScanBackend.Portable);
-        backend.Entries.Add(new ScanEntry("a.bin", NodeKind.File, 1_000, 1_000, null));
+        backend.Entries.Add(new ScanEntry("a.bin", NodeKind.File, 1_000, 1_000));
 
         Task<ScanResult> scan = new FileSystemScanner(backend, null, _ => null)
             .ScanAsync(VolumeRoot, publisher, PreviewOptions());
@@ -334,7 +334,7 @@ public class ScanInitialPreviewAndProgressTests
     {
         SnapshotPublisher publisher = TestPublisher.Empty();
         VolumeGatedBackend backend = new(ScanBackend.Portable);
-        backend.Entries.Add(new ScanEntry("a.bin", NodeKind.File, 1_000, 1_000, null));
+        backend.Entries.Add(new ScanEntry("a.bin", NodeKind.File, 1_000, 1_000));
 
         ScanOptions options = PreviewOptions() with { IncludeFreeSpace = false, IncludeUnknownSpace = false };
         Task<ScanResult> scan = VolumeScanner(backend, total: 10_000, free: 3_000)
@@ -363,7 +363,7 @@ public class ScanInitialPreviewAndProgressTests
     {
         int providerCalls = 0;
         ScriptedBackend backend = new(ScanBackend.Portable);
-        backend.Entries.Add(new ScanEntry("a.bin", NodeKind.File, 1_000, 1_000, null));
+        backend.Entries.Add(new ScanEntry("a.bin", NodeKind.File, 1_000, 1_000));
 
         SnapshotPublisher publisher = TestPublisher.Empty();
         RecordingProgress progress = new();
@@ -386,7 +386,7 @@ public class ScanInitialPreviewAndProgressTests
     public async Task KnownVolumeProgressIsRepresentedOverUsed_ClampedBelowFinish()
     {
         ScriptedBackend backend = new(ScanBackend.Portable);
-        backend.Entries.Add(new ScanEntry("half.bin", NodeKind.File, 3_500, 3_500, null));
+        backend.Entries.Add(new ScanEntry("half.bin", NodeKind.File, 3_500, 3_500));
 
         RecordingProgress progress = new();
         ScanResult result = await VolumeScanner(backend, total: 10_000, free: 3_000)
@@ -405,7 +405,7 @@ public class ScanInitialPreviewAndProgressTests
     public async Task OvercountedProgressClampsTo99UntilFinished()
     {
         ScriptedBackend backend = new(ScanBackend.Portable);
-        backend.Entries.Add(new ScanEntry("huge.bin", NodeKind.File, 99_999, 99_999, null));
+        backend.Entries.Add(new ScanEntry("huge.bin", NodeKind.File, 99_999, 99_999));
 
         RecordingProgress progress = new();
         await VolumeScanner(backend, total: 10_000, free: 3_000)
@@ -421,7 +421,7 @@ public class ScanInitialPreviewAndProgressTests
     public async Task MissingAllocationFallsBackToLogicalForProgress()
     {
         ScriptedBackend backend = new(ScanBackend.Portable);
-        backend.Entries.Add(new ScanEntry("sparse.bin", NodeKind.File, 3_500, 0, null));
+        backend.Entries.Add(new ScanEntry("sparse.bin", NodeKind.File, 3_500, 0));
 
         RecordingProgress progress = new();
         ScanResult result = await VolumeScanner(backend, total: 10_000, free: 3_000)
@@ -439,7 +439,7 @@ public class ScanInitialPreviewAndProgressTests
     {
         // Free beyond the total clamps the used total to zero: 0 until Finished.
         ScriptedBackend clamped = new(ScanBackend.Portable);
-        clamped.Entries.Add(new ScanEntry("a.bin", NodeKind.File, 1_000, 1_000, null));
+        clamped.Entries.Add(new ScanEntry("a.bin", NodeKind.File, 1_000, 1_000));
 
         RecordingProgress clampedProgress = new();
         await VolumeScanner(clamped, total: 10_000, free: 15_000)
@@ -451,7 +451,7 @@ public class ScanInitialPreviewAndProgressTests
 
         // A represented total near long.MaxValue clamps to 99 without overflow or NaN.
         ScriptedBackend huge = new(ScanBackend.Portable);
-        huge.Entries.Add(new ScanEntry("huge.bin", NodeKind.File, 1_000, long.MaxValue, null));
+        huge.Entries.Add(new ScanEntry("huge.bin", NodeKind.File, 1_000, long.MaxValue));
 
         RecordingProgress hugeProgress = new();
         await VolumeScanner(huge, total: 10_000, free: 3_000)
@@ -468,7 +468,7 @@ public class ScanInitialPreviewAndProgressTests
     public async Task ZeroTotalProgressIsZeroUntilFinished()
     {
         ScriptedBackend backend = new(ScanBackend.Portable);
-        backend.Entries.Add(new ScanEntry("a.bin", NodeKind.File, 1_000, 1_000, null));
+        backend.Entries.Add(new ScanEntry("a.bin", NodeKind.File, 1_000, 1_000));
 
         RecordingProgress progress = new();
         await VolumeScanner(backend, total: 0, free: 0)
@@ -483,7 +483,7 @@ public class ScanInitialPreviewAndProgressTests
     public async Task UnavailableCapacityProgressIsNullUntilFinished()
     {
         ScriptedBackend backend = new(ScanBackend.Portable);
-        backend.Entries.Add(new ScanEntry("a.bin", NodeKind.File, 1_000, 1_000, null));
+        backend.Entries.Add(new ScanEntry("a.bin", NodeKind.File, 1_000, 1_000));
 
         RecordingProgress progress = new();
         await new FileSystemScanner(backend, null, _ => null)
@@ -499,7 +499,7 @@ public class ScanInitialPreviewAndProgressTests
     {
         ReportingDecliningBackend fast = new();
         ScriptedBackend portable = new(ScanBackend.Portable);
-        portable.Entries.Add(new ScanEntry("real.bin", NodeKind.File, 1_000, 1_000, null));
+        portable.Entries.Add(new ScanEntry("real.bin", NodeKind.File, 1_000, 1_000));
 
         RecordingProgress progress = new();
         ScanResult result = await new FileSystemScanner(portable, fast, _ => new VolumeSpaceInfo(10_000, 3_000))
@@ -523,7 +523,7 @@ public class ScanInitialPreviewAndProgressTests
         TreemapSnapshot prior = publisher.Current;
 
         VolumeGatedBackend fast = new(ScanBackend.NtfsMft);
-        fast.Entries.Add(new ScanEntry("ghost.bin", NodeKind.File, 5_000, 5_000, null));
+        fast.Entries.Add(new ScanEntry("ghost.bin", NodeKind.File, 5_000, 5_000));
         fast.Succeeds = false;
         fast.FailureReason = "MFT unreadable";
 
@@ -609,7 +609,7 @@ public class ScanInitialPreviewAndProgressTests
             ReleaseDiscovery.Wait(System.Threading.Timeout.InfiniteTimeSpan, request.CancellationToken);
             request.CancellationToken.ThrowIfCancellationRequested();
 
-            Assert.True(collector.TryAdd("found.bin", NodeKind.File, 2_000, 2_000, null));
+            Assert.True(collector.TryAdd("found.bin", NodeKind.File, 2_000, 2_000));
             Discovered.Set();
 
             ReleaseCompletion.Wait(System.Threading.Timeout.InfiniteTimeSpan, request.CancellationToken);
@@ -663,7 +663,7 @@ public class ScanInitialPreviewAndProgressTests
             foreach (ScanEntry entry in Entries)
             {
                 request.CancellationToken.ThrowIfCancellationRequested();
-                if (!collector.TryAdd(entry.RelativePath, entry.Kind, entry.LogicalSize, entry.PhysicalSize, entry.LastWriteTime))
+                if (!collector.TryAdd(entry.RelativePath, entry.Kind, entry.LogicalSize, entry.PhysicalSize))
                 {
                     break;
                 }
@@ -692,7 +692,7 @@ public class ScanInitialPreviewAndProgressTests
             Entered.Set();
             Release.Wait(System.Threading.Timeout.InfiniteTimeSpan, request.CancellationToken);
             request.CancellationToken.ThrowIfCancellationRequested();
-            Assert.True(collector.TryAdd("real.bin", NodeKind.File, 1_000, 1_000, null));
+            Assert.True(collector.TryAdd("real.bin", NodeKind.File, 1_000, 1_000));
             return true;
         }
     }
@@ -706,7 +706,7 @@ public class ScanInitialPreviewAndProgressTests
 
         public bool TryRun(ScanRequest request, ScanCollector collector, out string? failureReason)
         {
-            Assert.True(collector.TryAdd("partial.bin", NodeKind.File, 5_000, 5_000, null));
+            Assert.True(collector.TryAdd("partial.bin", NodeKind.File, 5_000, 5_000));
             collector.Report(ScanPhase.Enumerating, "partial", force: true);
             failureReason = "MFT unreadable";
             return false;

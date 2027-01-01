@@ -14,9 +14,9 @@ public class ScanTreeBuilderTests
     public void FoldersAggregateTheirChildren()
     {
         TreemapNode root = Build(
-            new ScanEntry("a", NodeKind.Folder, 0, 0, null),
-            new ScanEntry(Path.Combine("a", "one"), NodeKind.File, 100, 100, null),
-            new ScanEntry(Path.Combine("a", "two"), NodeKind.File, 200, 300, null));
+            new ScanEntry("a", NodeKind.Folder, 0, 0),
+            new ScanEntry(Path.Combine("a", "one"), NodeKind.File, 100, 100),
+            new ScanEntry(Path.Combine("a", "two"), NodeKind.File, 200, 300));
 
         TreemapNode folder = root.Children.Single();
         Assert.Equal(NodeKind.Folder, folder.Kind);
@@ -29,9 +29,9 @@ public class ScanTreeBuilderTests
     public void EntriesMayArriveInAnyOrder()
     {
         TreemapNode root = Build(
-            new ScanEntry(Path.Combine("a", "b", "leaf.txt"), NodeKind.File, 5, 5, null),
-            new ScanEntry(Path.Combine("a", "b"), NodeKind.Folder, 0, 0, null),
-            new ScanEntry("a", NodeKind.Folder, 0, 0, null));
+            new ScanEntry(Path.Combine("a", "b", "leaf.txt"), NodeKind.File, 5, 5),
+            new ScanEntry(Path.Combine("a", "b"), NodeKind.Folder, 0, 0),
+            new ScanEntry("a", NodeKind.Folder, 0, 0));
 
         TreemapNode leaf = TreeAssert.Find(root, "a", "b", "leaf.txt")!;
         Assert.Equal(5, leaf.LogicalSize);
@@ -42,9 +42,9 @@ public class ScanTreeBuilderTests
     public void ChildrenAreSortedByName()
     {
         TreemapNode root = Build(
-            new ScanEntry("zebra", NodeKind.File, 1, 1, null),
-            new ScanEntry("apple", NodeKind.File, 1, 1, null),
-            new ScanEntry("mango", NodeKind.File, 1, 1, null));
+            new ScanEntry("zebra", NodeKind.File, 1, 1),
+            new ScanEntry("apple", NodeKind.File, 1, 1),
+            new ScanEntry("mango", NodeKind.File, 1, 1));
 
         Assert.Equal(new[] { "apple", "mango", "zebra" }, root.Children.Select(c => c.Name));
     }
@@ -62,7 +62,7 @@ public class ScanTreeBuilderTests
         ids.BeginBuild(volumeRoot);
         TreemapNode root = ScanTreeBuilder.Build(
             volumeRoot,
-            [new ScanEntry("windows", NodeKind.Folder, 0, 0, null)],
+            [new ScanEntry("windows", NodeKind.Folder, 0, 0)],
             ids,
             CancellationToken.None);
 
@@ -118,7 +118,7 @@ public class ScanTreeBuilderTests
     [UnixOnlyFact]
     public void BackslashInAUnixFileNameIsNotASeparator()
     {
-        TreemapNode root = Build(new ScanEntry("weird\\name.txt", NodeKind.File, 7, 7, null));
+        TreemapNode root = Build(new ScanEntry("weird\\name.txt", NodeKind.File, 7, 7));
 
         TreemapNode file = Assert.Single(root.Children);
         Assert.Equal("weird\\name.txt", file.Name);
@@ -129,8 +129,8 @@ public class ScanTreeBuilderTests
     public void IdenticalPathsCollapseToOneNode()
     {
         TreemapNode root = Build(
-            new ScanEntry(Path.Combine("a", "same.txt"), NodeKind.File, 10, 10, null),
-            new ScanEntry(Path.Combine("a", "same.txt"), NodeKind.File, 10, 10, null));
+            new ScanEntry(Path.Combine("a", "same.txt"), NodeKind.File, 10, 10),
+            new ScanEntry(Path.Combine("a", "same.txt"), NodeKind.File, 10, 10));
 
         Assert.Equal(10, TreeAssert.Find(root, "a", "same.txt")!.LogicalSize);
         Assert.Single(root.Children);
@@ -147,8 +147,8 @@ public class ScanTreeBuilderTests
     public void ATotalLargerThanALongSaturatesInsteadOfWrapping()
     {
         TreemapNode root = Build(
-            new ScanEntry(Path.Combine("nested", "huge.bin"), NodeKind.File, long.MaxValue - 1, long.MaxValue - 1, null),
-            new ScanEntry(Path.Combine("nested", "rest.bin"), NodeKind.File, 10, 10, null));
+            new ScanEntry(Path.Combine("nested", "huge.bin"), NodeKind.File, long.MaxValue - 1, long.MaxValue - 1),
+            new ScanEntry(Path.Combine("nested", "rest.bin"), NodeKind.File, 10, 10));
 
         TreemapNode folder = Assert.Single(root.Children);
         Assert.Equal(NodeKind.Folder, folder.Kind);

@@ -12,9 +12,9 @@ public sealed class ControllerInteractionTests
 {
     private static SnapshotPublisher Publisher()
     {
-        TreemapNode root = TreemapNode.Create(1, "root", NodeKind.Folder, 0, 0, null, 0, new[]
+        TreemapNode root = TreemapNode.Create(1, "root", NodeKind.Folder, 0, 0, 0, new[]
         {
-            TreemapNode.Create(2, "docs", NodeKind.Folder, 0, 0, null, 0, new[]
+            TreemapNode.Create(2, "docs", NodeKind.Folder, 0, 0, 0, new[]
             {
                 TreemapNode.Create(4, "a.txt", NodeKind.File, 1000, 1000),
                 TreemapNode.Create(5, "b.bin", NodeKind.File, 2000, 2000),
@@ -104,7 +104,7 @@ public sealed class ControllerInteractionTests
         (TreemapSnapshot Display, long FileCount) prepared =
             TreemapController.PrepareFilteredDisplay(first, "*.txt");
 
-        TreemapNode changed = TreemapNode.Create(1, "root", NodeKind.Folder, 0, 0, null, 0, new[]
+        TreemapNode changed = TreemapNode.Create(1, "root", NodeKind.Folder, 0, 0, 0, new[]
         {
             TreemapNode.Create(9, "other.bin", NodeKind.File, 10, 10),
         });
@@ -132,7 +132,7 @@ public sealed class ControllerInteractionTests
         controller.ApplyFileFilter("*.txt");
         controller.Relayout(animate: false);
 
-        TreemapNode replacement = TreemapNode.Create(20, "new-root", NodeKind.Folder, 0, 0, null, 0, new[]
+        TreemapNode replacement = TreemapNode.Create(20, "new-root", NodeKind.Folder, 0, 0, 0, new[]
         {
             TreemapNode.Create(21, "new.txt", NodeKind.File, 400, 400),
         });

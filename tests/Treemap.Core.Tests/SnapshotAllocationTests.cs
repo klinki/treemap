@@ -124,10 +124,10 @@ public class SnapshotAllocationTests
             }
 
             int folderId = nextId++;
-            kids[f] = TreemapNode.Create(folderId, "d" + folderId, NodeKind.Folder, 0, 0, null, 0, leaves);
+            kids[f] = TreemapNode.Create(folderId, "d" + folderId, NodeKind.Folder, 0, 0, 0, leaves);
         }
 
-        return TreemapNode.Create(1, "root", NodeKind.Folder, 0, 0, null, 0, kids);
+        return TreemapNode.Create(1, "root", NodeKind.Folder, 0, 0, 0, kids);
     }
 }
 
@@ -203,8 +203,8 @@ public class SnapshotPagedIndexTests
             files[i] = TreeBuilder.File(id, "h" + id, 100);
         }
 
-        TreemapNode folder = TreemapNode.Create(Base - 1, "hot", NodeKind.Folder, 0, 0, null, 0, files);
-        TreemapNode root = TreemapNode.Create(1, "root", NodeKind.Folder, 0, 0, null, 0, [folder]);
+        TreemapNode folder = TreemapNode.Create(Base - 1, "hot", NodeKind.Folder, 0, 0, 0, files);
+        TreemapNode root = TreemapNode.Create(1, "root", NodeKind.Folder, 0, 0, 0, [folder]);
 
         TreemapSnapshot snapshot = TreemapSnapshot.Create(root, 1);
 
@@ -268,7 +268,7 @@ public class SnapshotPagedIndexTests
             files[i] = TreeBuilder.File(id, "n" + id, 10);
         }
 
-        TreemapNode root = TreemapNode.Create(Start, "root", NodeKind.Folder, 0, 0, null, 0, files);
+        TreemapNode root = TreemapNode.Create(Start, "root", NodeKind.Folder, 0, 0, 0, files);
         TreemapSnapshot snapshot = TreemapSnapshot.Create(root, 1);
 
         Assert.Equal(Count + 1, snapshot.NodeCount);
@@ -317,7 +317,7 @@ public class SnapshotPagedIndexTests
         TreemapNode left = TreeBuilder.Folder(2, "left", TreeBuilder.File(5000, "first", 100));
         TreemapNode right = TreeBuilder.Folder(3, "right", TreeBuilder.File(5000, "second", 200));
         TreemapNode[] kids = [left, right, .. filler];
-        TreemapNode root = TreemapNode.Create(1, "root", NodeKind.Folder, 0, 0, null, 0, kids);
+        TreemapNode root = TreemapNode.Create(1, "root", NodeKind.Folder, 0, 0, 0, kids);
 
         TreemapSnapshot snapshot = TreemapSnapshot.Create(root, 1);
 
@@ -355,6 +355,6 @@ public class SnapshotPagedIndexTests
             files[i] = TreeBuilder.File(id, "f" + id, 100);
         }
 
-        return TreemapNode.Create(rootId, rootName, NodeKind.Folder, 0, 0, null, 0, files);
+        return TreemapNode.Create(rootId, rootName, NodeKind.Folder, 0, 0, 0, files);
     }
 }
