@@ -36,7 +36,7 @@ internal static class FormGeometry
                 area.X + area.Width / 2,
                 area.Y + area.Height / 2);
             PointF screen = form.Controller.Camera.ContentToScreen(centre);
-            return new Point((int)Math.Round(screen.X), (int)Math.Round(screen.Y));
+            return new Point((int)Math.Round(screen.X * form.UiScale), (int)Math.Round(screen.Y * form.UiScale));
         }
 
         throw new InvalidOperationException($"Node {nodeId} has no cell in the current frame.");

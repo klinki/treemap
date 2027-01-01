@@ -32,9 +32,6 @@ internal sealed class ScanShell : Form
     /// <summary>The id the scanner gives its own root, and so the placeholder's.</summary>
     private const int RootId = 1;
 
-    private const long Mb = 1_000_000L;
-    private const long Gb = 1_000L * Mb;
-
     /// <summary>Label width kept free on each side when wrapping the status lines.</summary>
     private const int StatusMargin = 16;
 
@@ -1040,7 +1037,7 @@ internal sealed class ScanShell : Form
         }
 
         _progressLabel.Text =
-            $"{ScanStatusText.DescribePhase(tick.Phase)} - {tick.EntriesScanned:N0} entries, {FormatSize(tick.BytesScanned)}{DescribeMftTraversal(tick)}";
+            $"{ScanStatusText.DescribePhase(tick.Phase)} - {tick.EntriesScanned:N0} entries, {SizeFormat.FormatBytes(tick.BytesScanned)}{DescribeMftTraversal(tick)}";
     }
 
     /// <summary>
@@ -1062,7 +1059,7 @@ internal sealed class ScanShell : Form
         }
 
         long scanned = Math.Clamp(tick.MftBytesScanned.Value, 0, Math.Max(0, tick.MftTotalBytes.Value));
-        string text = $", MFT table {FormatSize(scanned)} of {FormatSize(tick.MftTotalBytes.Value)}";
+        string text = $", MFT table {SizeFormat.FormatBytes(scanned)} of {SizeFormat.FormatBytes(tick.MftTotalBytes.Value)}";
 
         if (tick.EstimatedRemainingTime is { } remaining && remaining >= TimeSpan.Zero)
         {
@@ -1138,7 +1135,7 @@ internal sealed class ScanShell : Form
 
         UpdateFilterInfo();
 
-        _statusLabel.Text = ScanStatusText.Finished(result, $", {FormatSize(result.TotalLogicalSize)}.");
+        _statusLabel.Text = ScanStatusText.Finished(result, $", {SizeFormat.FormatBytes(result.TotalLogicalSize)}.");
     }
 
     /// <summary>Asks the running scan to stop. It does not wait for it.</summary>
@@ -1218,26 +1215,6 @@ internal sealed class ScanShell : Form
             ? node.Name
             : id.ToString(CultureInfo.InvariantCulture);
 
-    private static string FormatSize(long bytes)
-    {
-        if (bytes >= Gb)
-        {
-            return $"{bytes / (double)Gb:F1} GB";
-        }
-
-        if (bytes >= Mb)
-        {
-            return $"{bytes / (double)Mb:F0} MB";
-        }
-
-        if (bytes >= 1024)
-        {
-            return $"{bytes / 1024.0:F0} KB";
-        }
-
-        return $"{bytes} B";
-    }
-
     /// <summary>One entry in the volume picker, or the prompt above the list.</summary>
     private sealed record VolumeChoice(ScannableVolume? Volume)
     {
@@ -1246,7 +1223,7 @@ internal sealed class ScanShell : Form
         public override string ToString()
             => Volume is { } volume
                 ? $"{volume.Name}   {volume.Format}   {volume.DriveType}   " +
-                  $"{FormatSize(volume.AvailableFreeSpace)} free of {FormatSize(volume.TotalSize)}"
+                  $"{SizeFormat.FormatBytes(volume.AvailableFreeSpace)} free of {SizeFormat.FormatBytes(volume.TotalSize)}"
                 : "Ready volumes...";
     }
 }

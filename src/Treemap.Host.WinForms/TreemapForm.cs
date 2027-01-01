@@ -19,10 +19,11 @@ namespace Treemap.Host.WinForms;
 /// </para>
 ///
 /// <para>
-/// Input coordinates are WinForms client coordinates, which is exactly the space
-/// <see cref="TreemapController"/> expects: it converts screen to content space through the
-/// camera before hit testing, and the same camera transform is applied to the canvas here (see
-/// <see cref="ApplyCamera"/>). No translation is needed in either direction.
+/// Input coordinates are WinForms client coordinates, which are physical pixels. The
+/// controller works in logical units (1/96 inch), so a header, a label and the smallest cell
+/// keep their apparent size on a high-DPI display: input is divided by
+/// <see cref="UiScale"/> on the way in, and the canvas is scaled by it on the way out (see
+/// <see cref="ApplyCamera"/>).
 /// </para>
 ///
 /// <para>
@@ -46,8 +47,12 @@ public sealed class TreemapForm : Control
     /// <summary>The one pixel format used on both sides of the handoff.</summary>
     private const PixelFormat BackBufferFormat = PixelFormat.Format32bppPArgb;
 
-    /// <summary>Pixels a drag may travel before it stops counting as a click.</summary>
+    /// <summary>Logical units a drag may travel before it stops counting as a click.</summary>
     private const int ClickSlop = 3;
+
+    private const float LogicalMinFontSize = 6f;
+    private const float LogicalBaseFontSize = 12f;
+    private const float LogicalMessageFontSize = 14f;
 
     private readonly TreemapController _controller;
     private readonly TreemapRenderer _renderer;
@@ -122,8 +127,8 @@ public sealed class TreemapForm : Control
         {
             HighlightShadow = true,
             ShowLabels = true,
-            MinFontSize = 6f,
-            BaseFontSize = 12f,
+            MinFontSize = LogicalMinFontSize,
+            BaseFontSize = LogicalBaseFontSize,
             FontFamily = "Segoe UI",
         };
 
@@ -166,6 +171,14 @@ public sealed class TreemapForm : Control
         _initialized = true;
         SyncTimer();
     }
+
+    /// <summary>Physical pixels per logical unit: 1 at 96 DPI, 2 at 200% scaling.</summary>
+    internal float UiScale => _uiScaleForTests ?? DeviceDpi / 96f;
+
+    private float? _uiScaleForTests;
+
+    /// <summary>The scale the viewport was last laid out for.</summary>
+    private float _viewportScale;
 
     /// <summary>The controller, exposed so a shell can drive navigation or re-publish snapshots.</summary>
     public TreemapController Controller => _controller;
@@ -232,8 +245,34 @@ public sealed class TreemapForm : Control
     private void SyncViewport()
     {
         EnsureBackBuffer();
-        _controller.SetViewport(new RectF(0, 0, Width, Height));
+        float scale = UiScale;
+        _viewportScale = scale;
+        _controller.SetViewport(new RectF(0, 0, Width / scale, Height / scale));
+
+        // Labels are fitted and drawn in device pixels, so their sizes scale here
+        // rather than through the canvas.
+        _renderState.MinFontSize = LogicalMinFontSize * scale;
+        _renderState.BaseFontSize = LogicalBaseFontSize * scale;
         Invalidate();
+    }
+
+    /// <summary>Follows a move to a display with another scale.</summary>
+    protected override void OnDpiChangedAfterParent(EventArgs e)
+    {
+        base.OnDpiChangedAfterParent(e);
+        SyncScale();
+    }
+
+    /// <summary>Refits now and re-lays out once settled, when the scale really changed.</summary>
+    private void SyncScale()
+    {
+        if (!_initialized || _disposed || UiScale == _viewportScale)
+        {
+            return;
+        }
+
+        SyncViewport();
+        RestartResizeTimer();
     }
 
     private void EnsureBackBuffer()
@@ -316,7 +355,7 @@ public sealed class TreemapForm : Control
             if (!string.IsNullOrEmpty(_controller.FilterPattern) && _controller.DisplayFileCount == 0)
             {
                 using SKTypeface typeface = SKTypeface.FromFamilyName("Segoe UI");
-                using SKFont font = new() { Typeface = typeface, Size = 14 };
+                using SKFont font = new() { Typeface = typeface, Size = LogicalMessageFontSize * UiScale };
                 using SKPaint paint = new()
                 {
                     Color = SKColors.White,
@@ -354,6 +393,8 @@ public sealed class TreemapForm : Control
         // Skia post-multiplies, so Translate-then-Scale maps content to content*zoom + pan,
         // which is exactly TreemapCamera.ContentToScreen. The reverse order would also scale
         // the pan, making a drag move by dx*zoom on screen and breaking hit-test symmetry.
+        // The outer scale maps logical units to device pixels.
+        canvas.Scale(UiScale);
         canvas.Translate(camera.Pan.X, camera.Pan.Y);
         canvas.Scale(camera.Zoom);
     }
@@ -491,6 +532,9 @@ public sealed class TreemapForm : Control
     {
         base.OnHandleCreated(e);
 
+        // The display, and so its scale, is only known for certain once there is a window.
+        SyncScale();
+
         // Covers a publish that arrived before the handle existed, and one whose callback
         // was dropped when an earlier handle was destroyed.
         ScheduleSnapshotUpdate();
@@ -510,10 +554,17 @@ public sealed class TreemapForm : Control
     {
         base.OnMouseEnter(e);
 
-        // Without focus the control never sees WM_MOUSEWHEEL or key messages, so hovering
-        // is the only chance to opt in before the user clicks.
-        Focus();
+        if (HoverMayTakeFocus(FindForm()?.ActiveControl))
+        {
+            Focus();
+        }
     }
+
+    /// <summary>
+    /// Hovering opts in to the keyboard shortcuts, but never while the user is in a text or
+    /// drop-down field: Backspace would navigate instead of deleting.
+    /// </summary>
+    internal static bool HoverMayTakeFocus(Control? active) => active is not (TextBoxBase or ComboBox);
 
     protected override void OnMouseDown(MouseEventArgs e)
     {
@@ -580,7 +631,8 @@ public sealed class TreemapForm : Control
             int dy = e.Y - _lastMouse.Y;
             _lastMouse = e.Location;
 
-            if (Math.Abs(e.X - _dragOrigin.X) > ClickSlop || Math.Abs(e.Y - _dragOrigin.Y) > ClickSlop)
+            float slop = ClickSlop * UiScale;
+            if (Math.Abs(e.X - _dragOrigin.X) > slop || Math.Abs(e.Y - _dragOrigin.Y) > slop)
             {
                 _movedWhileDown = true;
 
@@ -591,12 +643,12 @@ public sealed class TreemapForm : Control
 
             if (dx != 0 || dy != 0)
             {
-                _controller.DragBy(dx, dy);
+                _controller.DragBy(dx / UiScale, dy / UiScale);
             }
         }
         else
         {
-            _controller.PointerMoved(e.X, e.Y);
+            _controller.PointerMoved(e.X / UiScale, e.Y / UiScale);
             UpdateTooltip();
         }
     }
@@ -672,12 +724,12 @@ public sealed class TreemapForm : Control
     }
 
     /// <summary>
-    /// Hit-tests in content space against the frame on screen, so the latched id
+    /// Hit-tests a client pixel in content space against the frame on screen, so the latched id
     /// is the cell the user actually aimed at.
     /// </summary>
     private int HitTestAt(float x, float y)
     {
-        PointF content = _controller.Camera.ScreenToContent(new PointF(x, y));
+        PointF content = _controller.Camera.ScreenToContent(new PointF(x / UiScale, y / UiScale));
         return HitTester.HitTestFrameContent(_controller.CurrentFrame, content.X, content.Y);
     }
 
@@ -801,7 +853,7 @@ public sealed class TreemapForm : Control
         int notches = Math.Sign(e.Delta);
         if (notches != 0)
         {
-            _controller.WheelZoom(notches, e.X, e.Y);
+            _controller.WheelZoom(notches, e.X / UiScale, e.Y / UiScale);
         }
     }
 
@@ -961,6 +1013,13 @@ public sealed class TreemapForm : Control
     internal int PendingClickId => _pendingClickId;
 
     internal bool HasPendingSingleClick => _hasPendingClick;
+
+    /// <summary>Stands in for a display at this scale; null follows the real one.</summary>
+    internal void SetUiScaleForTests(float? scale)
+    {
+        _uiScaleForTests = scale;
+        SyncScale();
+    }
 
     internal bool HasPendingResize => _resizeTimer.Enabled;
 
