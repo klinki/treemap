@@ -29,7 +29,10 @@ public sealed class LayoutOptions
     /// </summary>
     public bool ShowHeaders { get; init; }
 
-    /// <summary>Height of the folder header strip, in content units.</summary>
+    /// <summary>
+    /// Height of the folder header strip, in content units. <see cref="TreemapController"/>
+    /// raises it when the window is too short for a label to fit.
+    /// </summary>
     public float HeaderHeight { get; init; } = 22f;
 
     /// <summary>Hides the free-space block from layout when false. The snapshot is untouched.</summary>

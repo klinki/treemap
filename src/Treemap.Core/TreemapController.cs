@@ -222,6 +222,9 @@ public sealed class TreemapController
     /// <summary>Reference layout height in content units; width follows the viewport.</summary>
     private const float ReferenceHeight = 1000f;
 
+    /// <summary>Shortest header strip, in viewport units, that fits a comfortable label.</summary>
+    private const float MinHeaderHeight = 16f;
+
     /// <summary>Camera fit margin, close to 1 so the map fills the viewport.</summary>
     private const float FitMargin = 1f;
 
@@ -243,6 +246,23 @@ public sealed class TreemapController
         }
 
         return new RectF(0, 0, width, ReferenceHeight);
+    }
+
+    /// <summary>
+    /// Header strip in content units. Content always has the reference height, so a fixed
+    /// strip would shrink with the window until its label no longer fits. This keeps it at
+    /// least <see cref="MinHeaderHeight"/> on screen, and no more than a quarter of a very
+    /// short map.
+    /// </summary>
+    private static float HeaderHeightFor(in RectF viewport, float requested)
+    {
+        if (requested <= 0f || viewport.IsEmpty)
+        {
+            return requested;
+        }
+
+        float readable = MathF.Min(MinHeaderHeight * ReferenceHeight / viewport.Height, ReferenceHeight / 4f);
+        return MathF.Max(requested, readable);
     }
 
     /// <summary>
@@ -558,6 +578,7 @@ public sealed class TreemapController
                 temporaryExtraDepth: TemporaryExtraLevels,
                 temporaryExpandedAncestorIds: ancestorPath)
             : WithoutTemporary(_options);
+        effective = effective.With(headerHeight: HeaderHeightFor(_viewport, effective.HeaderHeight));
         LayoutResult next = SquarifyLayout.Compute(focusNode, ContentBounds, effective);
 
         if (animate && !_layout.IsEmpty)

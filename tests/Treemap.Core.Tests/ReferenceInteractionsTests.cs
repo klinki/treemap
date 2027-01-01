@@ -467,6 +467,23 @@ public class ReferenceInteractionsTests
         Assert.Contains("a.txt", leaf, StringComparison.Ordinal);
     }
 
+    /// <summary>The strip used to shrink with the window until its label disappeared.</summary>
+    [Theory]
+    [InlineData(1200f, 22f * 1.2f)] // tall: the requested share of the map
+    [InlineData(552f, 16f)]
+    [InlineData(315f, 16f)]
+    [InlineData(60f, 15f)] // very short: a quarter of the map
+    public void HeaderStripStaysReadableInShortWindows(float height, float expected)
+    {
+        SnapshotPublisher publisher = new(SampleTree());
+        TreemapController controller = new(publisher, new LayoutOptions { ShowHeaders = true });
+        controller.SetViewport(new RectF(0, 0, 900, height));
+        controller.Relayout(animate: false);
+
+        float onScreen = controller.CurrentFrame[0].HeaderBounds.Height * controller.Camera.Zoom;
+        Assert.Equal(expected, onScreen, 0.01f);
+    }
+
     /// <summary>A backslash is an ordinary character in a Unix file name.</summary>
     [Theory]
     [InlineData(@"/data/a\b", @"/data/a\b/docs/a.txt")]
