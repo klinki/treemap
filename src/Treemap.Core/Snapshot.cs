@@ -209,10 +209,14 @@ public sealed class TreemapSnapshot
                 return source;
             }
 
-            char sep = source.Contains('\\') ? '\\'
+            // A root that starts with '/' is a Unix path, where '\' is an ordinary
+            // character in a file name rather than a separator.
+            bool unix = source[0] == '/';
+            char sep = unix ? '/'
+                : source.Contains('\\') ? '\\'
                 : source.Contains('/') ? '/'
                 : Path.DirectorySeparatorChar;
-            string trimmed = source.TrimEnd('\\', '/');
+            string trimmed = unix ? source.TrimEnd('/') : source.TrimEnd('\\', '/');
             return trimmed + sep + string.Join(sep, segments.Skip(1));
         }
 

@@ -467,6 +467,20 @@ public class ReferenceInteractionsTests
         Assert.Contains("a.txt", leaf, StringComparison.Ordinal);
     }
 
+    /// <summary>A backslash is an ordinary character in a Unix file name.</summary>
+    [Theory]
+    [InlineData(@"/data/a\b", @"/data/a\b/docs/a.txt")]
+    [InlineData(@"/data/ends\", @"/data/ends\/docs/a.txt")]
+    [InlineData("/", "/docs/a.txt")]
+    [InlineData(@"C:\", @"C:\docs\a.txt")]
+    [InlineData(@"\\server\share", @"\\server\share\docs\a.txt")]
+    public void GetPathJoinsWithTheSeparatorOfTheRoot(string rootPath, string expected)
+    {
+        TreemapSnapshot snapshot = TreemapSnapshot.Create(SampleTree(), 1, rootPath);
+
+        Assert.Equal(expected, snapshot.GetPath(3));
+    }
+
     [Fact]
     public void LegacySnapshotsKeepDisplayPaths()
     {
