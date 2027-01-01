@@ -716,7 +716,7 @@ public class NtfsMftRecordParserTests
 
         Assert.Equal(lastWrite, record.LastWriteTime!.Value);
         Assert.True((record.Attributes & FileAttributes.Hidden) != 0);
-        Assert.False(record.IsReparsePoint);
+        Assert.False(record.IsLink);
     }
 
     [Fact]
@@ -738,9 +738,10 @@ public class NtfsMftRecordParserTests
             .AddStandardInformation(FileAttributes.ReparsePoint)
             .AddFileName(VolumeRoot, "link")
             .AddDataNonResident(dataSize: 4_096, allocatedSize: 4_096)
+            .AddReparsePoint(0xA000_000C)
             .Build());
 
-        Assert.True(record.IsReparsePoint);
+        Assert.True(record.IsLink);
     }
 
     // ── Geometry ───────────────────────────────────────────────────────────────────────

@@ -213,6 +213,62 @@ internal sealed class MftRecordBuilder
         return AddResidentAttribute((uint)MftAttributeType.Data, value, name);
     }
 
+    /// <summary>A reparse point value: its tag, a data length and nothing behind it.</summary>
+    public MftRecordBuilder AddReparsePoint(uint tag)
+    {
+        byte[] value = new byte[8];
+        BinaryPrimitives.WriteUInt32LittleEndian(value, tag);
+
+        return AddResidentAttribute(0xC0, value);
+    }
+
+    /// <summary>
+    /// A reparse point whose value NTFS moved to a cluster of its own. Serve its bytes with
+    /// <see cref="FixtureRecordSource.AddVolumeData"/>.
+    /// </summary>
+    public MftRecordBuilder AddReparsePointNonResident(long length, long lcn)
+    {
+        byte[] pairs = EncodeMappingPairs([(lcn, 1)]);
+        byte[] value = new byte[0x40 + pairs.Length];
+
+        value[8] = 1;
+        BinaryPrimitives.WriteUInt16LittleEndian(value.AsSpan(0x20), 0x40);
+        BinaryPrimitives.WriteUInt64LittleEndian(value.AsSpan(0x28), 4_096);
+        BinaryPrimitives.WriteUInt64LittleEndian(value.AsSpan(0x30), (ulong)length);
+        BinaryPrimitives.WriteUInt64LittleEndian(value.AsSpan(0x38), (ulong)length);
+        pairs.CopyTo(value, 0x40);
+
+        return AddNonResidentAttribute(0xC0, value);
+    }
+
+    /// <summary>The cluster such a value fills: tag, data length, then the provider's data.</summary>
+    public static byte[] ReparseCluster(uint tag, ushort dataLength)
+    {
+        byte[] cluster = new byte[4_096];
+        BinaryPrimitives.WriteUInt32LittleEndian(cluster, tag);
+        BinaryPrimitives.WriteUInt16LittleEndian(cluster.AsSpan(4), dataLength);
+        return cluster;
+    }
+
+    /// <summary>A named stream whose content lives in allocated runs.</summary>
+    public MftRecordBuilder AddNamedStreamNonResident(string streamName, long dataSize, long allocatedSize)
+    {
+        byte[] name = Encoding.Unicode.GetBytes(streamName);
+        int runs = AlignUp(0x40 + name.Length);
+        byte[] value = new byte[runs + MappingTerminatorLength];
+
+        value[8] = 1;
+        value[9] = (byte)streamName.Length;
+        BinaryPrimitives.WriteUInt16LittleEndian(value.AsSpan(0x0A), 0x40);
+        BinaryPrimitives.WriteUInt16LittleEndian(value.AsSpan(0x20), (ushort)runs);
+        BinaryPrimitives.WriteUInt64LittleEndian(value.AsSpan(0x28), (ulong)allocatedSize);
+        BinaryPrimitives.WriteUInt64LittleEndian(value.AsSpan(0x30), (ulong)dataSize);
+        BinaryPrimitives.WriteUInt64LittleEndian(value.AsSpan(0x38), (ulong)dataSize);
+        name.CopyTo(value, 0x40);
+
+        return AddNonResidentAttribute((uint)MftAttributeType.Data, value);
+    }
+
     /// <summary>
     /// A non-resident DATA attribute. An ordinary one has a 64-byte header; a compressed or
     /// sparse one is 72 bytes, so its total-allocation slot at 0x40 sits inside the header
@@ -747,7 +803,7 @@ internal static class MftGeometryFixtures
 /// a real volume has: a request for an ordinal answers with the highest registered ordinal at
 /// or below it, and zero once there is none.
 /// </summary>
-internal sealed class FixtureRecordSource : IMftRecordSource, IMftVolumeReader
+internal sealed class FixtureRecordSource : IMftRecordSource, IMftVolumeReader, IMftReparseIndex
 {
     private readonly List<KeyValuePair<ulong, byte[]>> _records = [];
     private readonly List<KeyValuePair<long, byte[]>> _volume = [];
@@ -762,6 +818,12 @@ internal sealed class FixtureRecordSource : IMftRecordSource, IMftVolumeReader
     /// <see cref="MftRecordRepresentation.FixupApplied"/>.
     /// </summary>
     public MftRecordRepresentation Representation { get; set; } = MftRecordRepresentation.Raw;
+
+    /// <summary>The volume's reparse index, by record and generation. Empty unless a test fills it.</summary>
+    public Dictionary<(ulong Ordinal, ushort Sequence), uint> ReparseIndex { get; } = [];
+
+    public bool TryGetReparseTag(ulong ordinal, ushort sequence, out uint tag)
+        => ReparseIndex.TryGetValue((ordinal, sequence), out tag);
 
     public int Reads { get; private set; }
 

@@ -56,6 +56,7 @@ internal static class MftLogicalFileResolver
     private const uint TypeStandardInformation = 0x10;
     private const uint TypeFileName = 0x30;
     private const uint TypeData = 0x80;
+    private const uint TypeReparsePoint = 0xC0;
 
     /// <summary>
     /// Merges <paramref name="baseRecord"/> with every fragment its attribute list names
@@ -232,6 +233,11 @@ internal static class MftLogicalFileResolver
             merged.LogicalSize = baseRecord.LogicalSize;
             merged.AllocatedSize = baseRecord.AllocatedSize;
         }
+
+        merged.HasReparsePoint = baseRecord.HasReparsePoint;
+        merged.ReparseTag = baseRecord.ReparseTag;
+        merged.ReparseLocation = baseRecord.ReparseLocation;
+        merged.CompressedStreamAllocatedSize = baseRecord.CompressedStreamAllocatedSize;
 
         foreach (MftName name in baseRecord.Names)
         {
@@ -417,7 +423,25 @@ internal static class MftLogicalFileResolver
             return true;
         }
 
-        // Continuation DATA (VCN != 0), named streams and unmodeled types contribute
+        if (entry.AttributeType == TypeReparsePoint && entry.AttributeName.Length == 0)
+        {
+            // A file has at most one reparse point, so the listed one is the fragment's.
+            merged.HasReparsePoint = true;
+            merged.ReparseTag ??= fragment.ReparseTag;
+            merged.ReparseLocation ??= fragment.ReparseLocation;
+            return true;
+        }
+
+        if (entry.AttributeType == TypeData &&
+            entry.AttributeName == MftRecordParser.CompressedStreamName &&
+            entry.LowestVcn == 0)
+        {
+            // Stream names are unique within a file, so this too is the fragment's only one.
+            merged.CompressedStreamAllocatedSize ??= fragment.CompressedStreamAllocatedSize;
+            return true;
+        }
+
+        // Continuation DATA (VCN != 0), other named streams and unmodeled types contribute
         // nothing to the file's sizes, flags, times or names. Validation already proved
         // the listed attribute exists; merging nothing keeps unlisted metadata out.
         return true;

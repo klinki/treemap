@@ -67,7 +67,7 @@ internal static class AllocatedSize
     /// Native paths stop at MAX_PATH unless they carry the extended-length prefix, and
     /// this API does not add one for us the way the managed file wrappers do.
     /// </summary>
-    private static string Extended(string path)
+    internal static string Extended(string path)
     {
         if (path.Length < 250 || path.StartsWith(@"\\?\", StringComparison.Ordinal))
         {

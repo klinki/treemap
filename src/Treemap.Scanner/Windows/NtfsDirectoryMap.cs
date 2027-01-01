@@ -53,7 +53,10 @@ internal sealed class NtfsDirectoryMap
 
         public FileAttributes Attributes { get; set; }
 
-        public bool IsReparsePoint { get; set; }
+        public bool IsLink { get; set; }
+
+        /// <summary>A link only because its tag could not be read.</summary>
+        public bool IsUnconfirmedLink { get; set; }
 
         public bool InSubtree { get; set; }
 
@@ -67,6 +70,8 @@ internal sealed class NtfsDirectoryMap
     public sealed class Exclusions
     {
         public long LinksNotFollowed { get; set; }
+
+        public long UnconfirmedLinks { get; set; }
 
         public long BeyondDepth { get; set; }
 
@@ -136,8 +141,9 @@ internal sealed class NtfsDirectoryMap
         }
 
         node.Sequence = record.SequenceNumber;
-        node.Attributes = record.Attributes;
-        node.IsReparsePoint = record.IsReparsePoint;
+        node.Attributes = record.VisibleAttributes;
+        node.IsLink = record.IsLink;
+        node.IsUnconfirmedLink = record.IsLink && record.ReparseTag is null;
         node.ParentOrdinal = name.ParentOrdinal;
         node.ParentSequence = name.ParentSequence;
         node.Name = name.Name;
@@ -180,7 +186,7 @@ internal sealed class NtfsDirectoryMap
                 return false;
             }
 
-            if (match.IsReparsePoint)
+            if (match.IsLink)
             {
                 failure = "The scan root is a link. Scan the directory it points to instead.";
                 return false;
@@ -254,9 +260,14 @@ internal sealed class NtfsDirectoryMap
                     continue;
                 }
 
-                if (child.IsReparsePoint)
+                if (child.IsLink)
                 {
                     exclusions.LinksNotFollowed++;
+                    if (child.IsUnconfirmedLink)
+                    {
+                        exclusions.UnconfirmedLinks++;
+                    }
+
                     continue;
                 }
 

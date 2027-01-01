@@ -298,6 +298,16 @@ internal sealed class PortableScanBackend : IScanBackend
                 continue;
             }
 
+            // Windows normally hides a cloud folder's reparse point, but shows it on the
+            // folder the provider syncs into. Taking that for a link would leave out
+            // everything in it.
+            if ((attributes & FileAttributes.ReparsePoint) != 0 &&
+                Windows.ReparseTags.Read(entry.FullName) is { } tag &&
+                Windows.ReparseTags.HoldsContent(tag))
+            {
+                attributes &= ~FileAttributes.ReparsePoint;
+            }
+
             if ((attributes & options.SkipAttributes) != 0)
             {
                 continue;

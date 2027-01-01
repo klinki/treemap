@@ -237,6 +237,28 @@ public class NtfsMftScanBackendTests
         Assert.Contains(collector.Entries, e => e.LogicalSize == 1_000);
     }
 
+    /// <summary>
+    /// The copy of the attributes beside the name outlives the reparse point it describes, as
+    /// after a cloud file leaves its synced folder. Without the attribute itself it is a file.
+    /// </summary>
+    [Fact]
+    public void AStaleReparseBitBesideTheNameDoesNotMakeAFileALink()
+    {
+        FixtureRecordSource source = Volume();
+        source.Add(44, new MftRecordBuilder()
+            .AddStandardInformation(FileAttributes.Archive)
+            .AddFileName(Subdirectory, "was-cloud.txt", dosAttributes: FileAttributes.Archive | FileAttributes.ReparsePoint)
+            .AddDataNonResident(dataSize: 5_000, allocatedSize: 8_192)
+            .Build());
+
+        ScanCollector collector = Collector();
+
+        Assert.True(Backend(source).TryRun(Request(ScanRootPath), collector, out string? failure), failure);
+
+        Assert.Equal(5_000, collector.Entries.Single(e => e.RelativePath == "was-cloud.txt").LogicalSize);
+        Assert.True(collector.IsComplete, collector.IncompleteReason);
+    }
+
     [Fact]
     public void AReparseFileKeepsItsNameAndReportsNoBytes()
     {
@@ -245,6 +267,7 @@ public class NtfsMftScanBackendTests
             .AddStandardInformation(FileAttributes.ReparsePoint)
             .AddFileName(Subdirectory, "link.txt")
             .AddDataNonResident(dataSize: 4_096, allocatedSize: 4_096)
+            .AddReparsePoint(0xA000_000C)
             .Build());
 
         ScanCollector collector = Collector();
@@ -258,6 +281,183 @@ public class NtfsMftScanBackendTests
     }
 
     /// <summary>
+    /// Windows compresses a file by emptying its unnamed stream and hanging a reparse point on
+    /// it. That is not a link: the listing shows an ordinary file with its full length.
+    /// </summary>
+    [Fact]
+    public void AWindowsCompressedFileReportsItsLengthAndItsCompressedAllocation()
+    {
+        FixtureRecordSource source = Volume();
+        source.Add(44, new MftRecordBuilder()
+            .AddStandardInformation(FileAttributes.Archive | FileAttributes.ReparsePoint | FileAttributes.SparseFile)
+            .AddFileName(Subdirectory, "packed.pak")
+            .AddDataNonResident(dataSize: 546_427, allocatedSize: 548_864, totalAllocated: 0, sparse: true)
+            .AddNamedStreamNonResident("WofCompressedData", dataSize: 193_000, allocatedSize: 196_608)
+            .AddReparsePoint(0x8000_0017)
+            .Build());
+
+        ScanCollector collector = Collector();
+
+        Assert.True(Backend(source).TryRun(Request(ScanRootPath), collector, out string? failure), failure);
+
+        ScanEntry entry = collector.Entries.Single(e => e.RelativePath == "packed.pak");
+        Assert.Equal(546_427, entry.LogicalSize);
+        Assert.Equal(196_608, entry.PhysicalSize);
+        Assert.DoesNotContain(collector.Diagnostics, d => d.Message.Contains("not followed", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(0xA000_000CU)] // Symbolic link.
+    [InlineData(0xA000_0003U)] // Junction or mount point.
+    [InlineData(0xA000_001DU)] // Linux symbolic link.
+    [InlineData(0x9000_1018U)] // Container placeholder for a file in another layer.
+    public void AFileTaggedAsALinkReportsNoBytes(uint tag)
+    {
+        FixtureRecordSource source = Volume();
+        source.Add(44, new MftRecordBuilder()
+            .AddStandardInformation(FileAttributes.ReparsePoint)
+            .AddFileName(Subdirectory, "link.txt")
+            .AddDataNonResident(dataSize: 4_096, allocatedSize: 4_096)
+            .AddReparsePoint(tag)
+            .Build());
+
+        ScanCollector collector = Collector();
+
+        Assert.True(Backend(source).TryRun(Request(ScanRootPath), collector, out string? failure), failure);
+
+        Assert.Equal(0, collector.Entries.Single(e => e.RelativePath == "link.txt").LogicalSize);
+        Assert.Contains(collector.Diagnostics, d => d.Message.Contains("not followed", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// Every folder a cloud provider syncs carries a reparse point. Its contents are on this
+    /// volume, and stopping at it would leave the whole synced tree out.
+    /// </summary>
+    [Fact]
+    public void ACloudFolderIsDescendedIntoAndItsOnlineOnlyFileKeepsItsLength()
+    {
+        FixtureRecordSource source = Volume();
+        source.Add(18, new MftRecordBuilder()
+            .AsDirectory()
+            .AddStandardInformation(FileAttributes.Directory | FileAttributes.ReparsePoint)
+            .AddFileName(Subdirectory, "cloud")
+            .AddReparsePoint(0x9000_601A)
+            .Build());
+        source.Add(45, new MftRecordBuilder()
+            .AddStandardInformation(FileAttributes.Offline | FileAttributes.ReparsePoint | FileAttributes.SparseFile)
+            .AddFileName(18, "online-only.mp4")
+            .AddDataNonResident(dataSize: 9_000_000, allocatedSize: 9_003_008, totalAllocated: 0, sparse: true)
+            .AddReparsePoint(0x9000_701A)
+            .Build());
+
+        // Skipping links must not skip these either: a listing does not show them as links.
+        ScanOptions options = ScanOptions.Default with { SkipAttributes = FileAttributes.ReparsePoint };
+        ScanCollector collector = Collector(options);
+
+        Assert.True(Backend(source).TryRun(Request(ScanRootPath, options), collector, out string? failure), failure);
+
+        ScanEntry entry = collector.Entries.Single(e => e.RelativePath == Nested("cloud", "online-only.mp4"));
+        Assert.Equal(9_000_000, entry.LogicalSize);
+        Assert.Equal(0, entry.PhysicalSize);
+    }
+
+    /// <summary>
+    /// OneDrive stores a few hundred bytes per entry, so NTFS often keeps them in a cluster
+    /// outside the record. The tag has to be followed there.
+    /// </summary>
+    [Fact]
+    public void ACloudTagStoredOutsideTheRecordIsStillRead()
+    {
+        FixtureRecordSource source = Volume();
+        source.Add(18, CloudFolder(lcn: 10, length: 8 + 290));
+        source.Add(45, new MftRecordBuilder()
+            .AddStandardInformation(FileAttributes.Archive | FileAttributes.ReparsePoint)
+            .AddFileName(18, "photo.png")
+            .AddDataNonResident(dataSize: 109_110, allocatedSize: 110_592)
+            .AddReparsePointNonResident(length: 8 + 370, lcn: 11)
+            .Build());
+        source.AddVolumeData(10 * 4096, MftRecordBuilder.ReparseCluster(0x9000_601A, 290));
+        source.AddVolumeData(11 * 4096, MftRecordBuilder.ReparseCluster(0x9000_401A, 370));
+
+        ScanCollector collector = Collector();
+
+        Assert.True(Backend(source).TryRun(Request(ScanRootPath), collector, out string? failure), failure);
+
+        ScanEntry entry = collector.Entries.Single(e => e.RelativePath == Nested("cloud", "photo.png"));
+        Assert.Equal(109_110, entry.LogicalSize);
+        Assert.Equal(110_592, entry.PhysicalSize);
+        Assert.True(collector.IsComplete, collector.IncompleteReason);
+    }
+
+    /// <summary>
+    /// The volume indexes every tag, which answers without touching the value's cluster. An
+    /// entry for an earlier generation of the record is about some other file.
+    /// </summary>
+    [Theory]
+    [InlineData(RecordSequence, true)]
+    [InlineData(RecordSequence + 1, false)]
+    public void TheVolumesReparseIndexAnswersForExactlyOneGeneration(ushort indexedSequence, bool followed)
+    {
+        FixtureRecordSource source = Volume();
+        source.Add(18, CloudFolder(lcn: 10, length: 8 + 290));
+        source.Add(45, File(45, 18, "inside.txt", 4_096, 4_096));
+        source.ReparseIndex[(18, indexedSequence)] = 0x9000_601A;
+
+        ScanCollector collector = Collector();
+
+        Assert.True(Backend(source).TryRun(Request(ScanRootPath), collector, out string? failure), failure);
+
+        Assert.Equal(followed, collector.Entries.Any(e => e.RelativePath == Nested("cloud", "inside.txt")));
+        Assert.Equal(followed, collector.IsComplete);
+    }
+
+    /// <summary>A link with a long target is stored outside the record too, and is still a link.</summary>
+    [Fact]
+    public void ALinkTagStoredOutsideTheRecordIsNotFollowed()
+    {
+        FixtureRecordSource source = Volume();
+        source.Add(18, CloudFolder(lcn: 10, length: 8 + 700));
+        source.Add(45, File(45, 18, "inside.txt", 4_096, 4_096));
+        source.AddVolumeData(10 * 4096, MftRecordBuilder.ReparseCluster(0xA000_0003, 700));
+
+        ScanCollector collector = Collector();
+
+        Assert.True(Backend(source).TryRun(Request(ScanRootPath), collector, out string? failure), failure);
+
+        Assert.DoesNotContain(collector.Entries, e => e.RelativePath.Contains("inside", StringComparison.Ordinal));
+        Assert.True(collector.IsComplete, collector.IncompleteReason);
+    }
+
+    /// <summary>
+    /// The cluster was reused since the record was read, so what it holds is not this entry's
+    /// tag. Following it would be a guess; leaving the folder out is a gap worth reporting.
+    /// </summary>
+    [Fact]
+    public void ATagThatDoesNotMatchItsStatedLengthLeavesTheFolderOutAndSaysSo()
+    {
+        FixtureRecordSource source = Volume();
+        source.Add(18, CloudFolder(lcn: 10, length: 8 + 290));
+        source.Add(45, File(45, 18, "inside.txt", 4_096, 4_096));
+        source.AddVolumeData(10 * 4096, MftRecordBuilder.ReparseCluster(0x9000_601A, 12));
+
+        ScanCollector collector = Collector();
+
+        Assert.True(Backend(source).TryRun(Request(ScanRootPath), collector, out string? failure), failure);
+
+        Assert.Contains(collector.Entries, e => e.RelativePath == "cloud");
+        Assert.DoesNotContain(collector.Entries, e => e.RelativePath.Contains("inside", StringComparison.Ordinal));
+        Assert.False(collector.IsComplete);
+        Assert.Contains(collector.Diagnostics, d => d.Message.Contains("could not be read", StringComparison.Ordinal));
+    }
+
+    private static byte[] CloudFolder(long lcn, long length) => new MftRecordBuilder()
+        .AsDirectory()
+        .AddStandardInformation(FileAttributes.Directory | FileAttributes.ReparsePoint)
+        .AddFileName(Subdirectory, "cloud")
+        .AddReparsePointNonResident(length, lcn)
+        .Build();
+
+    /// <summary>
     /// The link itself is a node, as it is for the portable backend, but nothing behind it is
     /// read. A link pointing at an ancestor is exactly how a bounded walk becomes unbounded.
     /// </summary>
@@ -269,6 +469,7 @@ public class NtfsMftScanBackendTests
             .AsDirectory()
             .AddStandardInformation(FileAttributes.Directory | FileAttributes.ReparsePoint)
             .AddFileName(Subdirectory, "loop")
+            .AddReparsePoint(0xA000_0003)
             .Build());
 
         source.Add(45, File(45, 18, "inside.txt", 4_096, 4_096));

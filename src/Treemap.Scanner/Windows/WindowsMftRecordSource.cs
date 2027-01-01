@@ -13,7 +13,7 @@ namespace Treemap.Scanning.Windows;
 /// system volume at all; access denied is a decline, not a problem to solve around. Nothing
 /// here escalates and nothing here writes.
 /// </remarks>
-internal sealed class WindowsMftRecordSource : IMftRecordSource, IMftVolumeReader
+internal sealed class WindowsMftRecordSource : IMftRecordSource, IMftVolumeReader, IMftReparseIndex
 {
     /// <summary>
     /// The whole input is one file reference number. A sequence number of zero says the
@@ -31,10 +31,13 @@ internal sealed class WindowsMftRecordSource : IMftRecordSource, IMftVolumeReade
     private readonly SafeFileHandle _volume;
     private readonly byte[] _input = new byte[InputBufferLength];
     private byte[] _output;
+    private readonly string _volumeRoot;
+    private Dictionary<ulong, uint>? _reparseTags;
     private bool _disposed;
 
-    private WindowsMftRecordSource(SafeFileHandle volume, MftGeometry geometry)
+    private WindowsMftRecordSource(string volumeRoot, SafeFileHandle volume, MftGeometry geometry)
     {
+        _volumeRoot = volumeRoot;
         _volume = volume;
         _output = new byte[geometry.BufferLength];
         Geometry = geometry;
@@ -132,7 +135,7 @@ internal sealed class WindowsMftRecordSource : IMftRecordSource, IMftVolumeReade
                 return false;
             }
 
-            source = new WindowsMftRecordSource(handle, geometry);
+            source = new WindowsMftRecordSource(volumeRoot, handle, geometry);
             return true;
         }
         finally
@@ -208,6 +211,58 @@ internal sealed class WindowsMftRecordSource : IMftRecordSource, IMftVolumeReade
             .CopyTo(destination.AsSpan(MftGeometry.OutputHeaderLength));
 
         return true;
+    }
+
+    public bool TryGetReparseTag(ulong ordinal, ushort sequence, out uint tag)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        _reparseTags ??= ReadReparseIndex();
+        return _reparseTags.TryGetValue(ordinal | ((ulong)sequence << 48), out tag);
+    }
+
+    /// <summary>
+    /// Reads every entry of <c>$Extend\$Reparse</c>, keyed by file reference. Whatever cannot
+    /// be read is simply absent, and the caller reads that entry's value from the volume.
+    /// </summary>
+    private Dictionary<ulong, uint> ReadReparseIndex()
+    {
+        Dictionary<ulong, uint> tags = [];
+
+        using SafeFileHandle index = NativeMethods.CreateFileW(
+            @"\\?\" + _volumeRoot.TrimEnd('\\') + @"\$Extend\$Reparse:$R:$INDEX_ALLOCATION",
+            NativeMethods.GenericRead,
+            NativeMethods.FileShareRead | NativeMethods.FileShareWrite | NativeMethods.FileShareDelete,
+            0,
+            NativeMethods.OpenExisting,
+            NativeMethods.FileFlagBackupSemantics | NativeMethods.FileFlagOpenReparsePoint,
+            templateFile: 0);
+
+        if (index.IsInvalid)
+        {
+            return tags;
+        }
+
+        // One entry per call: how several would be laid out in one buffer is not documented.
+        uint length = (uint)Marshal.SizeOf<NativeMethods.ReparsePointInformation>();
+        while (NativeMethods.NtQueryDirectoryFile(
+                   index,
+                   0,
+                   0,
+                   0,
+                   out NativeMethods.IoStatusBlock status,
+                   out NativeMethods.ReparsePointInformation entry,
+                   length,
+                   NativeMethods.FileReparsePointInformation,
+                   returnSingleEntry: true,
+                   fileName: 0,
+                   restartScan: false) >= 0 &&
+               status.Information != 0)
+        {
+            tags[entry.FileReference] = entry.Tag;
+        }
+
+        return tags;
     }
 
     public void Dispose()

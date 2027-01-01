@@ -169,7 +169,53 @@ internal sealed class MftRecordInfo
     /// <summary>Every link this record carries, DOS aliases and duplicates included.</summary>
     public List<MftName> Names { get; } = [];
 
-    public bool IsReparsePoint => (Attributes & FileAttributes.ReparsePoint) != 0;
+    /// <summary>
+    /// True when the record really has a <c>REPARSE_POINT</c> attribute. The attribute bits are
+    /// not enough: NTFS keeps a copy of them beside the name, and that copy can still show a
+    /// reparse point the file no longer has.
+    /// </summary>
+    public bool HasReparsePoint { get; set; }
+
+    /// <summary>Tag of the record's <c>REPARSE_POINT</c> value, or null when none was readable.</summary>
+    public uint? ReparseTag { get; set; }
+
+    /// <summary>
+    /// Where the tag can be read when the value did not fit the record. See <see cref="MftReparseTag"/>.
+    /// </summary>
+    public MftReparseLocation? ReparseLocation { get; set; }
+
+    /// <summary>
+    /// Allocated bytes of the stream that holds a Windows-compressed file's real content,
+    /// or null when the record has no such stream.
+    /// </summary>
+    public long? CompressedStreamAllocatedSize { get; set; }
+
+    /// <summary>
+    /// True when this entry stands for something stored elsewhere, such as a symbolic link.
+    /// </summary>
+    /// <remarks>
+    /// A reparse point is not always a link; <see cref="ReparseTags"/> says which are. Without
+    /// a readable tag the entry is treated as one, so nothing outside the tree can be charged
+    /// to it.
+    /// </remarks>
+    public bool IsLink
+        => HasReparsePoint &&
+           (ReparseTag is not { } tag || !ReparseTags.HoldsContent(tag));
+
+    /// <summary>
+    /// The attributes a directory listing shows: the reparse bit only when this is a link.
+    /// </summary>
+    public FileAttributes VisibleAttributes
+        => IsLink ? Attributes : Attributes & ~FileAttributes.ReparsePoint;
+
+    /// <summary>
+    /// Bytes the file's content occupies. A Windows-compressed file keeps its content in a
+    /// separate stream and leaves the unnamed one as an empty range of the full length.
+    /// </summary>
+    public long ContentAllocatedSize
+        => ReparseTag == ReparseTags.Wof && CompressedStreamAllocatedSize is { } compressed
+            ? compressed
+            : AllocatedSize;
 
     public void Reset(ulong ordinal)
     {
@@ -194,6 +240,10 @@ internal sealed class MftRecordInfo
         DataIsResident = false;
         LogicalSize = 0;
         AllocatedSize = 0;
+        HasReparsePoint = false;
+        ReparseTag = null;
+        ReparseLocation = null;
+        CompressedStreamAllocatedSize = null;
         Names.Clear();
     }
 
@@ -234,6 +284,9 @@ internal static class MftRecordParser
     internal const ushort AttributeFlagCompressed = 0x0001;
     internal const ushort AttributeFlagEncrypted = 0x4000;
     internal const ushort AttributeFlagSparse = 0x8000;
+
+    /// <summary>The stream holding the content of a <see cref="ReparseTags.Wof"/> file.</summary>
+    internal const string CompressedStreamName = "WofCompressedData";
 
     // Record header.
     private const int UpdateSequenceOffsetField = 0x04;
@@ -582,6 +635,11 @@ internal static class MftRecordParser
             nameOffset = 0;
         }
 
+        if (type == (uint)MftAttributeType.ReparsePoint && nameBytes == 0)
+        {
+            info.HasReparsePoint = true;
+        }
+
         if (nonResident)
         {
             // A named non-resident attribute keeps its name between the header and the runs.
@@ -616,7 +674,7 @@ internal static class MftRecordParser
                 return;
             }
 
-            if (type == (uint)MftAttributeType.Data && nameBytes == 0)
+            if (type == (uint)MftAttributeType.Data && (nameBytes == 0 || attributeName == CompressedStreamName))
             {
                 MftAttributeIdentity dataIdentity = new(
                     type, attributeName, instance, true,
@@ -626,9 +684,16 @@ internal static class MftRecordParser
                 return;
             }
 
+            ulong lowestVcn = BinaryPrimitives.ReadUInt64LittleEndian(attribute[LowestVcnField..]);
             info.AttributeIdentities.Add(new MftAttributeIdentity(
-                type, attributeName, instance, true,
-                BinaryPrimitives.ReadUInt64LittleEndian(attribute[LowestVcnField..])));
+                type, attributeName, instance, true, lowestVcn));
+
+            if (type == (uint)MftAttributeType.ReparsePoint && nameBytes == 0 && lowestVcn == 0)
+            {
+                info.ReparseLocation = new MftReparseLocation(
+                    attribute[mappingPairs..].ToArray(),
+                    BinaryPrimitives.ReadUInt64LittleEndian(attribute[DataFileSizeField..]));
+            }
 
             return;
         }
@@ -710,6 +775,20 @@ internal static class MftRecordParser
 
                     // Resident content lives inside the MFT record, in bytes already spent.
                     info.AllocatedSize = 0;
+                }
+                else if (attributeName == CompressedStreamName)
+                {
+                    info.CompressedStreamAllocatedSize ??= 0;
+                }
+
+                break;
+
+            case MftAttributeType.ReparsePoint when nameBytes == 0:
+                // Every reparse value starts with its tag. One too short to hold it leaves
+                // the tag unknown, and the entry is then treated as a link.
+                if (value.Length >= sizeof(uint))
+                {
+                    info.ReparseTag = BinaryPrimitives.ReadUInt32LittleEndian(value);
                 }
 
                 break;
@@ -929,11 +1008,18 @@ internal static class MftRecordParser
             return;
         }
 
-        info.DataContributions.Add(new MftDataContribution(identity, false, true, logical, allocatedSize));
+        bool isUnnamed = identity.AttributeName.Length == 0;
+        info.DataContributions.Add(new MftDataContribution(identity, false, isUnnamed, logical, allocatedSize));
+
+        // The compressed stream says what the file occupies, never how long it is.
+        if (!isUnnamed)
+        {
+            info.CompressedStreamAllocatedSize ??= allocatedSize;
+            return;
+        }
 
         // Only the segment starting at virtual cluster zero carries the file's real
-        // length, and it is kept from the first one seen. A named stream never
-        // reaches here (the caller only forwards the unnamed stream).
+        // length, and it is kept from the first one seen.
         if (info.HasUnnamedData)
         {
             return;

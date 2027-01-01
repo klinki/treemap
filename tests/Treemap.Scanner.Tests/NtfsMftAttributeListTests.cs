@@ -31,6 +31,44 @@ public class NtfsMftExtensionResolutionTests
     private const uint TypeAttributeList = 0x20;
     private const uint TypeFileName = 0x30;
     private const uint TypeData = 0x80;
+    private const uint TypeReparsePoint = 0xC0;
+
+    /// <summary>
+    /// The tag and the compressed stream can both move out of the base record. Losing the
+    /// tag would make the file a link again, and losing the stream would make it free.
+    /// </summary>
+    [Fact]
+    public void ACompressedFileSplitAcrossRecordsKeepsItsSizes()
+    {
+        FixtureRecordSource source = Volume();
+        source.Add(44, new MftRecordBuilder()
+            .AddStandardInformation(FileAttributes.Archive | FileAttributes.ReparsePoint)
+            .AddFileName(Subdirectory, "packed.bin", parentSequence: RecordSequence)
+            .AddDataNonResident(dataSize: 500_000, allocatedSize: 503_808, sparse: true)
+            .AddAttributeListEntry(TypeData, refOrdinal: 100, refSequence: 9, attributeId: 3, attributeName: "WofCompressedData")
+            .AddAttributeListEntry(TypeReparsePoint, refOrdinal: 101, refSequence: 4, attributeId: 2)
+            .Build());
+        source.Add(100, new MftRecordBuilder()
+            .AsFragmentOf(44, RecordSequence)
+            .Sequence(9)
+            .WithAttributeInstance(3)
+            .AddNamedStreamNonResident("WofCompressedData", dataSize: 120_000, allocatedSize: 122_880)
+            .Build());
+        source.Add(101, new MftRecordBuilder()
+            .AsFragmentOf(44, RecordSequence)
+            .Sequence(4)
+            .WithAttributeInstance(2)
+            .AddReparsePoint(0x8000_0017)
+            .Build());
+
+        ScanCollector collector = Collector();
+
+        Assert.True(Backend(source).TryRun(Request(ScanRootPath), collector, out string? failure), failure);
+
+        ScanEntry entry = Assert.Single(collector.Entries, e => e.RelativePath == "packed.bin");
+        Assert.Equal(500_000, entry.LogicalSize);
+        Assert.Equal(122_880, entry.PhysicalSize);
+    }
 
     [Fact]
     public void ANameHeldOnlyByAFragmentIsEmittedWithItsSize()

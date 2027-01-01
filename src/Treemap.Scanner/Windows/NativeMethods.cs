@@ -89,6 +89,73 @@ internal static class NativeMethods
         out uint bytesRead,
         nint overlapped);
 
+    public const nint InvalidFind = -1;
+
+    /// <summary>One listed entry. Packed to four bytes, as the two-word file times require.</summary>
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode, Pack = 4)]
+    internal struct FindData
+    {
+        public uint Attributes;
+        public long CreationTime;
+        public long LastAccessTime;
+        public long LastWriteTime;
+        public uint SizeHigh;
+        public uint SizeLow;
+
+        /// <summary>The reparse tag, when <see cref="Attributes"/> says there is one.</summary>
+        public uint ReparseTag;
+        public uint Reserved;
+
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
+        public string Name;
+
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 14)]
+        public string AlternateName;
+    }
+
+    [DllImport("kernel32.dll", EntryPoint = "FindFirstFileW", SetLastError = true, CharSet = CharSet.Unicode)]
+    internal static extern nint FindFirstFile(string fileName, out FindData data);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool FindClose(nint find);
+
+    public const uint FileFlagBackupSemantics = 0x0200_0000;
+    public const uint FileFlagOpenReparsePoint = 0x0020_0000;
+
+    /// <summary><c>FileReparsePointInformation</c> in <c>FILE_INFORMATION_CLASS</c>.</summary>
+    public const int FileReparsePointInformation = 33;
+
+    /// <summary><c>FILE_REPARSE_POINT_INFORMATION</c>: one entry of the volume's reparse index.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct ReparsePointInformation
+    {
+        public ulong FileReference;
+        public uint Tag;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct IoStatusBlock
+    {
+        public nint Status;
+        public nuint Information;
+    }
+
+    /// <summary>Reads the next entry of an opened directory or index. Negative is an error or the end.</summary>
+    [DllImport("ntdll.dll")]
+    internal static extern int NtQueryDirectoryFile(
+        SafeFileHandle file,
+        nint waitEvent,
+        nint apcRoutine,
+        nint apcContext,
+        out IoStatusBlock status,
+        out ReparsePointInformation information,
+        uint length,
+        int informationClass,
+        [MarshalAs(UnmanagedType.U1)] bool returnSingleEntry,
+        nint fileName,
+        [MarshalAs(UnmanagedType.U1)] bool restartScan);
+
     /// <summary>Formats a Win32 error for a fallback reason.</summary>
     public static string DescribeError(int error) => $"Win32 {error}: {new System.ComponentModel.Win32Exception(error).Message}";
 }

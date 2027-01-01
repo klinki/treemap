@@ -163,6 +163,11 @@ internal sealed class NtfsMftScanBackend : IScanBackend
             collector.AddDiagnostic(root, $"{exclusions.LinksNotFollowed} link(s) were not followed, and neither were their contents.", ScanDiagnosticSeverity.Warning);
         }
 
+        if (exclusions.UnconfirmedLinks > 0)
+        {
+            collector.AddDiagnostic(root, $"{exclusions.UnconfirmedLinks} folder(s) may not be links, but what they are could not be read, so they were left out with their contents.");
+        }
+
         if (exclusions.StaleDirectories > 0)
         {
             collector.AddDiagnostic(root, $"{exclusions.StaleDirectories} director(ies) referred to a reused parent record and were left out with their contents.");
@@ -239,6 +244,8 @@ internal sealed class NtfsMftScanBackend : IScanBackend
                 return false;
             }
 
+            MftReparseTag.Resolve(logical, source);
+
             if (map.TryAdd(logical, names[0]))
             {
                 return true;
@@ -261,6 +268,7 @@ internal sealed class NtfsMftScanBackend : IScanBackend
         private long _metadataFailures;
         private long _unnamedRecords;
         private long _unresolvedParents;
+        private long _unconfirmedLinks;
         private long _sizesUnavailable;
         private long _skippedByAttributes;
 
@@ -312,11 +320,18 @@ internal sealed class NtfsMftScanBackend : IScanBackend
                 logical = merged;
             }
 
+            // Only a caller skipping links needs to know this early what every entry is.
+            // Otherwise the volume is read just for the files that are kept.
+            if ((_request.Options.SkipAttributes & FileAttributes.ReparsePoint) != 0)
+            {
+                MftReparseTag.Resolve(logical, _source);
+            }
+
             // An entry the caller asked to skip is skipped whether it is a file or a folder,
             // and a skipped folder takes its contents with it because the map never descended
             // into it. The scan root is not filtered here: the portable backend reports a
             // root whatever its attributes, and so does this.
-            if ((logical.Attributes & _request.Options.SkipAttributes) != 0)
+            if ((logical.VisibleAttributes & _request.Options.SkipAttributes) != 0)
             {
                 _skippedByAttributes++;
                 return true;
@@ -380,22 +395,31 @@ internal sealed class NtfsMftScanBackend : IScanBackend
 
             bool isDirectory = record.IsDirectory;
 
+            if (!isDirectory)
+            {
+                MftReparseTag.Resolve(record, _source);
+            }
+
             // A directory's own bytes are metadata the treemap sums from its children -
             // exactly what the portable backend reports, so falling back does not change
             // what the tree looks like.
             long logical = 0;
             long allocated = 0;
 
-            if (!isDirectory && record.IsReparsePoint)
+            if (!isDirectory && record.IsLink)
             {
                 // Reading a link would read - and charge - for a file that is not part of
                 // this tree. It keeps its name and reports nothing, which is what a link is.
                 _linksNotFollowed++;
+                if (record.ReparseTag is null)
+                {
+                    _unconfirmedLinks++;
+                }
             }
             else if (!isDirectory && record.HasUnnamedData)
             {
                 logical = record.LogicalSize;
-                allocated = _request.Options.QueryAllocatedSize ? record.AllocatedSize : 0;
+                allocated = _request.Options.QueryAllocatedSize ? record.ContentAllocatedSize : 0;
             }
             else if (!isDirectory && !TryReadSizes(relativePath, out logical, out allocated))
             {
@@ -468,6 +492,11 @@ internal sealed class NtfsMftScanBackend : IScanBackend
             if (_unresolvedParents > 0)
             {
                 collector.AddDiagnostic(rootPath, $"{_unresolvedParents} entr(ies) pointed at a reused or missing parent record and were skipped.");
+            }
+
+            if (_unconfirmedLinks > 0)
+            {
+                collector.AddDiagnostic(rootPath, $"{_unconfirmedLinks} file(s) may not be links, but what they are could not be read, so they report zero.");
             }
 
             if (_skippedByAttributes > 0)
