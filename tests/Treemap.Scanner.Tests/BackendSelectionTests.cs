@@ -28,6 +28,28 @@ public class BackendSelectionTests
         Assert.Equal(1, result.FileCount);
     }
 
+    /// <summary>
+    /// The fast backend reads the whole volume's table, so Auto leaves folders to the
+    /// portable one. That is a choice, not a fallback, and is not reported as one.
+    /// </summary>
+    [Fact]
+    public async Task AutoScansAFolderWithoutTheFastBackend()
+    {
+        using TempTree tree = new(nameof(AutoScansAFolderWithoutTheFastBackend));
+        tree.MakeFile("real.txt", 64);
+
+        ScriptedBackend fast = new(ScanBackend.NtfsMft);
+
+        ScanResult result = await new FileSystemScanner(portableOverride: null, ntfsOverride: fast)
+            .ScanAsync(tree.Root, options: TestOptions.Verbose(ScanBackendPreference.Auto));
+
+        Assert.Equal(0, fast.Runs);
+        Assert.Equal(ScanBackend.Portable, result.Backend);
+        Assert.Null(result.FallbackFrom);
+        Assert.Null(result.FallbackReason);
+        Assert.Equal(1, result.FileCount);
+    }
+
     [Fact]
     public async Task FastBackendSuccessIsUsedDirectly()
     {
@@ -38,7 +60,7 @@ public class BackendSelectionTests
         fast.Entries.Add(new ScanEntry("from-mft.txt", NodeKind.File, 42, 42));
 
         ScanResult result = await new FileSystemScanner(portableOverride: null, ntfsOverride: fast)
-            .ScanAsync(tree.Root, options: TestOptions.Verbose(ScanBackendPreference.Auto));
+            .ScanAsync(tree.Root, options: TestOptions.Verbose(ScanBackendPreference.NtfsMft));
 
         Assert.Equal(ScanBackend.NtfsMft, result.Backend);
         Assert.Null(result.FallbackFrom);
@@ -69,7 +91,7 @@ public class BackendSelectionTests
         fast.Entries.Add(new ScanEntry("partial-from-mft.txt", NodeKind.File, 5000, 5000));
 
         ScanResult result = await new FileSystemScanner(portableOverride: null, ntfsOverride: fast)
-            .ScanAsync(tree.Root, options: TestOptions.Verbose(ScanBackendPreference.Auto));
+            .ScanAsync(tree.Root, options: TestOptions.Verbose(ScanBackendPreference.NtfsMft));
 
         Assert.Equal(ScanBackend.Portable, result.Backend);
         Assert.Equal(ScanBackend.NtfsMft, result.FallbackFrom);
@@ -102,7 +124,7 @@ public class BackendSelectionTests
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
             () => new FileSystemScanner(portableOverride: portable, ntfsOverride: fast)
-                .ScanAsync(tree.Root, options: TestOptions.Verbose(ScanBackendPreference.Auto), cancellationToken: cts.Token));
+                .ScanAsync(tree.Root, options: TestOptions.Verbose(ScanBackendPreference.NtfsMft), cancellationToken: cts.Token));
 
         Assert.Equal(1, fast.Runs);
         Assert.Equal(0, portable.Runs);
@@ -125,7 +147,7 @@ public class BackendSelectionTests
 
         await Assert.ThrowsAsync<InvalidOperationException>(
             () => new FileSystemScanner(portableOverride: null, ntfsOverride: fast)
-                .ScanAsync(tree.Root, options: TestOptions.Verbose(ScanBackendPreference.Auto)));
+                .ScanAsync(tree.Root, options: TestOptions.Verbose(ScanBackendPreference.NtfsMft)));
     }
 
     /// <summary>

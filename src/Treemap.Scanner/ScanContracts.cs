@@ -15,9 +15,9 @@ public enum ScanBackend
 }
 
 /// <summary>
-/// What the caller asked for. <see cref="Auto"/> prefers the fast backend; the other two
-/// are honoured as written. A request that cannot be satisfied still degrades, with the
-/// reason recorded on <see cref="ScanResult.FallbackReason"/>.
+/// What the caller asked for. <see cref="Auto"/> prefers the fast backend for a whole volume
+/// and the portable one for a folder; the other two are honoured as written. A request that
+/// cannot be satisfied still degrades, with the reason recorded on <see cref="ScanResult.FallbackReason"/>.
 /// </summary>
 public enum ScanBackendPreference
 {

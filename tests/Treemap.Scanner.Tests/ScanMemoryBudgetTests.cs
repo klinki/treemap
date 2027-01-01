@@ -81,7 +81,7 @@ public class ScanMemoryBudgetTests
         portable.Entries.Add(new ScanEntry("real.txt", NodeKind.File, 100, 100));
 
         ScanResult result = await new FileSystemScanner(portable, fast).ScanAsync(
-            tree.Root, options: Options(4096) with { Backend = ScanBackendPreference.Auto });
+            tree.Root, options: Options(4096) with { Backend = ScanBackendPreference.NtfsMft });
 
         Assert.True(result.IsComplete);
         Assert.Equal(ScanBackend.NtfsMft, result.FallbackFrom);

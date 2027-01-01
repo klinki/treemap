@@ -606,7 +606,7 @@ public class NtfsMftScanBackendTests
             .Build());
 
         ScanResult result = await new FileSystemScanner(portableOverride: null, ntfsOverride: Backend(source))
-            .ScanAsync(tree.Root, options: ScanOptions.Default with { Backend = ScanBackendPreference.Auto });
+            .ScanAsync(tree.Root, options: ScanOptions.Default with { Backend = ScanBackendPreference.NtfsMft });
 
         Assert.Equal(ScanBackend.Portable, result.Backend);
         Assert.Equal(ScanBackend.NtfsMft, result.FallbackFrom);
@@ -859,7 +859,7 @@ public class NtfsMftScanBackendTests
         source.ForcedOrdinal = 5_000;
 
         ScanResult result = await new FileSystemScanner(portableOverride: null, ntfsOverride: Backend(source))
-            .ScanAsync(tree.Root, options: ScanOptions.Default with { Backend = ScanBackendPreference.Auto });
+            .ScanAsync(tree.Root, options: ScanOptions.Default with { Backend = ScanBackendPreference.NtfsMft });
 
         Assert.Equal(ScanBackend.Portable, result.Backend);
         Assert.Equal(ScanBackend.NtfsMft, result.FallbackFrom);

@@ -360,7 +360,7 @@ public class ScanAttachedTreeTests
 
         FileSystemScanner scanner = new(portable, fast);
         ScanResult first = await scanner.ScanAsync(
-            root, options: TestOptions.Verbose(ScanBackendPreference.Auto));
+            root, options: TestOptions.Verbose(ScanBackendPreference.NtfsMft));
 
         Assert.Equal(ScanBackend.Portable, first.Backend);
         Assert.Null(TreeAssert.Find(first.Root, "ghost.txt"));
@@ -373,7 +373,7 @@ public class ScanAttachedTreeTests
         fast.Entries.Clear();
         portable.Entries.Add(new ScanEntry("ghost.txt", NodeKind.File, 5000, 5000));
         ScanResult second = await scanner.ScanAsync(
-            root, options: TestOptions.Verbose(ScanBackendPreference.Auto));
+            root, options: TestOptions.Verbose(ScanBackendPreference.NtfsMft));
 
         Assert.Equal(realId, TreeAssert.Find(second.Root, "real.txt")!.Id);
         Assert.NotNull(TreeAssert.Find(second.Root, "ghost.txt"));

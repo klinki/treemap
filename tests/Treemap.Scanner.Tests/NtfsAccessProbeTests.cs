@@ -17,7 +17,7 @@ public class NtfsAccessProbeTests
     [WindowsOnlyFact]
     public void AccessDeniedByNumericCodeIsDenied()
     {
-        NtfsAccessResult result = Probe(@"C:\sub", opened: false, error: 5);
+        NtfsAccessResult result = Probe(@"C:\", opened: false, error: 5);
 
         Assert.Equal(NtfsRawAccess.Denied, result.Access);
         Assert.Equal(@"C:\", result.VolumeRoot);
@@ -27,7 +27,7 @@ public class NtfsAccessProbeTests
     [WindowsOnlyFact]
     public void AnotherWin32FailureIsUnavailableRatherThanDenied()
     {
-        NtfsAccessResult result = Probe(@"C:\sub", opened: false, error: 2);
+        NtfsAccessResult result = Probe(@"C:\", opened: false, error: 2);
 
         Assert.Equal(NtfsRawAccess.Unavailable, result.Access);
         Assert.Equal(2, result.Win32Error);
@@ -36,10 +36,32 @@ public class NtfsAccessProbeTests
     [WindowsOnlyFact]
     public void AnOpenedVolumeIsAvailable()
     {
-        NtfsAccessResult result = Probe(@"C:\sub", opened: true, error: 0);
+        NtfsAccessResult result = Probe(@"C:\", opened: true, error: 0);
 
         Assert.Equal(NtfsRawAccess.Available, result.Access);
         Assert.Equal(0, result.Win32Error);
+    }
+
+    /// <summary>
+    /// A folder is scanned without the volume's table, so the app must not ask for
+    /// administrator rights on its behalf. Asking for the table by name still probes.
+    /// </summary>
+    [WindowsOnlyTheory]
+    [InlineData(ScanBackendPreference.Auto, (int)NtfsRawAccess.NotApplicable)]
+    [InlineData(ScanBackendPreference.NtfsMft, (int)NtfsRawAccess.Denied)]
+    public void AFolderNeedsVolumeAccessOnlyWhenTheTableWasAskedForByName(
+        ScanBackendPreference backend, int expected)
+    {
+        NtfsAccessResult result = NtfsAccessProbe.Check(
+            @"C:\sub",
+            ScanOptions.Default with { Backend = backend },
+            CancellationToken.None,
+            isWindows: () => true,
+            getAttributes: _ => FileAttributes.Directory,
+            getVolumeInfo: _ => (DriveType.Fixed, "NTFS"),
+            tryOpenVolume: _ => (false, 5));
+
+        Assert.Equal((NtfsRawAccess)expected, result.Access);
     }
 
     [Theory]
@@ -74,7 +96,7 @@ public class NtfsAccessProbeTests
 
         NtfsAccessResult result = NtfsAccessProbe.Check(
             @"relative-sub",
-            Auto,
+            ScanOptions.Default with { Backend = ScanBackendPreference.NtfsMft },
             CancellationToken.None,
             isWindows: () => true,
             getAttributes: _ => FileAttributes.Directory,
@@ -93,7 +115,7 @@ public class NtfsAccessProbeTests
     public void NonNtfsVolumesAreNotApplicable()
     {
         NtfsAccessResult result = NtfsAccessProbe.Check(
-            @"C:\sub",
+            @"C:\",
             Auto,
             CancellationToken.None,
             isWindows: () => true,
@@ -110,7 +132,7 @@ public class NtfsAccessProbeTests
         bool opened = false;
 
         NtfsAccessResult result = NtfsAccessProbe.Check(
-            @"C:\sub",
+            @"C:\",
             Auto,
             CancellationToken.None,
             isWindows: () => true,
@@ -135,7 +157,7 @@ public class NtfsAccessProbeTests
         bool opened = false;
 
         NtfsAccessResult result = NtfsAccessProbe.Check(
-            @"C:\sub",
+            @"C:\",
             Auto,
             CancellationToken.None,
             isWindows: () => true,
@@ -155,7 +177,7 @@ public class NtfsAccessProbeTests
     public void PortablePreferenceIsNotApplicable()
     {
         NtfsAccessResult result = NtfsAccessProbe.Check(
-            @"C:\sub",
+            @"C:\",
             ScanOptions.Default with { Backend = ScanBackendPreference.Portable },
             CancellationToken.None,
             isWindows: () => true,
@@ -170,7 +192,7 @@ public class NtfsAccessProbeTests
     public void NonWindowsHostsAreNotApplicable()
     {
         NtfsAccessResult result = NtfsAccessProbe.Check(
-            @"C:\sub",
+            @"C:\",
             Auto,
             CancellationToken.None,
             isWindows: () => false,
@@ -188,7 +210,7 @@ public class NtfsAccessProbeTests
         cts.Cancel();
 
         Assert.ThrowsAny<OperationCanceledException>(() => NtfsAccessProbe.Check(
-            @"C:\sub",
+            @"C:\",
             Auto,
             cts.Token,
             isWindows: () => throw new InvalidOperationException("must not reach the platform check"),
@@ -203,7 +225,7 @@ public class NtfsAccessProbeTests
         using CancellationTokenSource cts = new();
 
         Assert.ThrowsAny<OperationCanceledException>(() => NtfsAccessProbe.Check(
-            @"C:\sub",
+            @"C:\",
             Auto,
             cts.Token,
             isWindows: () => true,

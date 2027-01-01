@@ -410,7 +410,7 @@ public class ScanLiveBackendTests
 
         RecordingProgress progress = new();
         ScanResult result = await new FileSystemScanner(portable, fast)
-            .ScanAsync(tree.Root, options: TestOptions.Verbose(ScanBackendPreference.Auto), progress: progress);
+            .ScanAsync(tree.Root, options: TestOptions.Verbose(ScanBackendPreference.NtfsMft), progress: progress);
 
         Assert.Equal(ScanBackend.Portable, result.Backend);
         Assert.Equal(ScanBackend.NtfsMft, result.FallbackFrom);

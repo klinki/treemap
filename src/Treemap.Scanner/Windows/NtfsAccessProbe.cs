@@ -88,7 +88,13 @@ internal static class NtfsAccessProbe
             return new NtfsAccessResult(NtfsRawAccess.NotApplicable, string.Empty, 0);
         }
 
-        if (!NtfsPath.TrySplit(full, out string volumeRoot, out _))
+        if (!NtfsPath.TrySplit(full, out string volumeRoot, out string[] segments))
+        {
+            return new NtfsAccessResult(NtfsRawAccess.NotApplicable, string.Empty, 0);
+        }
+
+        // A scan that will not read the volume must not ask for the rights to.
+        if (!(options ?? ScanOptions.Default).TriesFastBackend(isVolumeRoot: segments.Length == 0))
         {
             return new NtfsAccessResult(NtfsRawAccess.NotApplicable, string.Empty, 0);
         }

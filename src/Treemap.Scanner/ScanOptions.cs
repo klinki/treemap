@@ -29,9 +29,19 @@ public sealed record ScanOptions
 
     /// <summary>
     /// Which backend to try first. Defaults to <see cref="ScanBackendPreference.Auto"/>:
-    /// the NTFS MFT reader on Windows, the portable scanner everywhere else.
+    /// the NTFS MFT reader for a whole volume on Windows, the portable scanner for a single
+    /// folder and everywhere else.
     /// </summary>
     public ScanBackendPreference Backend { get; init; } = ScanBackendPreference.Auto;
+
+    /// <summary>
+    /// Whether to try the MFT reader for this root. It reads the whole volume's table however
+    /// little of it was asked for, so for a folder, listing directories is faster and needs
+    /// no administrator rights. Asking for the MFT reader by name is honoured either way.
+    /// </summary>
+    internal bool TriesFastBackend(bool isVolumeRoot)
+        => Backend == ScanBackendPreference.NtfsMft ||
+           (Backend == ScanBackendPreference.Auto && isVolumeRoot);
 
     /// <summary>
     /// Concurrent directory enumerations in the portable backend, from 1 to

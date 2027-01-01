@@ -185,7 +185,7 @@ public class ScanPreviewTests
         fast.Entries.Add(new ScanEntry("partial-from-mft.txt", NodeKind.File, 5000, 5000));
 
         Task<ScanResult> scan = new FileSystemScanner(null, fast)
-            .ScanAsync(tree.Root, publisher, PreviewOptions(ScanBackendPreference.Auto));
+            .ScanAsync(tree.Root, publisher, PreviewOptions(ScanBackendPreference.NtfsMft));
 
         try
         {
@@ -507,7 +507,7 @@ public class ScanPreviewTests
 
         StagedPortableBackend portable = new();
         Task<ScanResult> scan = new FileSystemScanner(portable, fast)
-            .ScanAsync(FakeRoot(nameof(FallbackRestoreKeepsPriorSource_AndFinalTakesScannedSource)), publisher, PreviewOptions(ScanBackendPreference.Auto));
+            .ScanAsync(FakeRoot(nameof(FallbackRestoreKeepsPriorSource_AndFinalTakesScannedSource)), publisher, PreviewOptions(ScanBackendPreference.NtfsMft));
 
         try
         {
@@ -559,7 +559,7 @@ public class ScanPreviewTests
         // directly comparable across the abandonment and the rescan.
         string root = FakeRoot(nameof(AbandonedPreviewIdsAreForgottenOnRetry));
         FileSystemScanner scanner = new(portable, fast);
-        Task<ScanResult> first = scanner.ScanAsync(root, publisher, PreviewOptions(ScanBackendPreference.Auto));
+        Task<ScanResult> first = scanner.ScanAsync(root, publisher, PreviewOptions(ScanBackendPreference.NtfsMft));
 
         int abandonedGhostId;
         int realId;
@@ -587,7 +587,7 @@ public class ScanPreviewTests
         fast.Entries.Clear();
         portable.Entries.Add(new ScanEntry("ghost.txt", NodeKind.File, 5000, 5000));
 
-        ScanResult second = await scanner.ScanAsync(root, options: TestOptions.Verbose(ScanBackendPreference.Auto));
+        ScanResult second = await scanner.ScanAsync(root, options: TestOptions.Verbose(ScanBackendPreference.NtfsMft));
 
         Assert.Equal(realId, TreeAssert.Find(second.Root, "real.txt")!.Id);
         Assert.NotEqual(abandonedGhostId, TreeAssert.Find(second.Root, "ghost.txt")!.Id);

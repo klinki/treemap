@@ -271,7 +271,7 @@ public sealed class FileSystemScanner
                 previews.Start();
             }
 
-            if (options.Backend != ScanBackendPreference.Portable)
+            if (options.TriesFastBackend(isVolumeRoot))
             {
                 IScanBackend? fast = CreateFastBackend();
 

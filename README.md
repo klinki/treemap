@@ -181,12 +181,16 @@ cancellation before publication preserves the previous snapshot. A throwing fina
 publication subscriber still leaves the published tree visible in this legacy mode.
 
 `FileSystemScanner.GetReadyVolumesAsync` lists ready volumes. `ScanOptions.Backend`
-can force portable enumeration. Auto tries NTFS on Windows and falls back to
-directory enumeration when a volume cannot be opened, its metadata is unsupported,
-or a record cannot be trusted. The scanner library reports access denied without
-requesting elevation. UNC paths and other filesystems use the portable backend.
+can force portable enumeration. When a whole volume is scanned on Windows, Auto tries
+NTFS and falls back to directory enumeration when the volume cannot be opened, its
+metadata is unsupported, or a record cannot be trusted. A single folder always uses
+directory enumeration under Auto: the NTFS reader has to read the whole volume's table
+for any folder, which is slower and needs administrator rights. `NtfsMft` forces it.
+Without those rights, folders Windows protects are reported as unreadable. The scanner
+library reports access denied without requesting elevation. UNC paths and other
+filesystems use the portable backend.
 
-The desktop host restarts itself automatically when a selected NTFS scan needs raw
+The desktop host restarts itself automatically when scanning a whole NTFS volume needs raw
 volume access the current process lacks: it probes read-only access first, then
 relaunches its own executable with `runas` and resumes the absolute chosen root in
 the elevated window. Declining UAC or a failed launch keeps the original window and
