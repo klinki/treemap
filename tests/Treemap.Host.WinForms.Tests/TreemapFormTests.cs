@@ -50,6 +50,10 @@ public class TreemapFormTests
     {
         using TreemapForm form = CreateForm(out SnapshotPublisher publisher);
 
+        // Sizing the form armed the resize timer. On a busy machine it could fire first and
+        // show the newest snapshot without a transition, leaving none to count.
+        StaRunner.PumpUntil(() => !form.HasPendingResize);
+
         // Only publication-driven relayouts are counted. One of those starts a
         // transition, and the frame it leaves behind still has zero-alpha entering
         // cells; timer ticks come later, with the transition already under way. Counting
