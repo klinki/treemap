@@ -282,6 +282,40 @@ public class NtfsMftScanBackendTests
         Assert.Contains(collector.Diagnostics, d => d.Message.Contains("not followed", StringComparison.Ordinal));
     }
 
+    /// <summary>
+    /// A case-sensitive parent can hold "SUB" next to "sub". The spelling asked for wins,
+    /// and a spelling that matches neither exactly still resolves as Windows would.
+    /// </summary>
+    [Theory]
+    [InlineData(@"C:\sub", "a.txt")]
+    [InlineData(@"C:\SUB", "upper.txt")]
+    public void TheScanRootPrefersItsExactSpelling(string rootPath, string expected)
+    {
+        FixtureRecordSource source = Volume();
+        source.Add(70, new MftRecordBuilder()
+            .AsDirectory()
+            .Sequence(RecordSequence)
+            .AddStandardInformation(FileAttributes.Directory)
+            .AddFileName(Root, "SUB", parentSequence: RootSequence)
+            .Build());
+        source.Add(71, File(71, 70, "upper.txt", 10, 10, RecordSequence));
+        ScanCollector collector = Collector();
+
+        Assert.True(Backend(source).TryRun(Request(rootPath), collector, out string? failure), failure);
+
+        Assert.Contains(expected, Paths(collector));
+    }
+
+    [Fact]
+    public void TheScanRootStillResolvesInAnotherCase()
+    {
+        ScanCollector collector = Collector();
+
+        Assert.True(Backend(Volume()).TryRun(Request(@"C:\SuB"), collector, out string? failure), failure);
+
+        Assert.Contains("a.txt", Paths(collector));
+    }
+
     [Fact]
     public void EveryHardLinkNameBecomesANodeCarryingTheWholeFile()
     {

@@ -537,6 +537,19 @@ public class NtfsMftRecordParserTests
         Assert.Equal(["one.bin", "two.bin"], visible);
     }
 
+    /// <summary>A case-sensitive directory can hold both as separate links to one file.</summary>
+    [Fact]
+    public void HardLinkNamesDifferingOnlyInCaseBothSurvive()
+    {
+        MftRecordInfo record = Parse(new MftRecordBuilder()
+            .AddStandardInformation(FileAttributes.Normal)
+            .AddFileName(VolumeRoot, "Makefile", MftNameNamespace.Posix)
+            .AddFileName(VolumeRoot, "makefile", MftNameNamespace.Posix)
+            .Build());
+
+        Assert.Equal(["Makefile", "makefile"], [.. MftRecordParser.VisibleNames(record.Names).Select(n => n.Name)]);
+    }
+
     [Fact]
     public void DuplicateNamesForTheSameDirectoryCollapse()
     {

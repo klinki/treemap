@@ -345,15 +345,22 @@ internal sealed class NtfsDirectoryMap
             return null;
         }
 
+        // The exact spelling wins: a case-sensitive directory can hold both "src" and "Src".
+        Node? alias = null;
         foreach (Node candidate in candidates)
         {
-            if (string.Equals(candidate.Name, name, StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(candidate.Name, name, StringComparison.Ordinal))
             {
                 return candidate;
             }
+
+            if (alias is null && string.Equals(candidate.Name, name, StringComparison.OrdinalIgnoreCase))
+            {
+                alias = candidate;
+            }
         }
 
-        return null;
+        return alias;
     }
 
     private void BuildChildrenIndex()

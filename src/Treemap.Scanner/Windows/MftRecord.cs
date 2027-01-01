@@ -968,7 +968,8 @@ internal static class MftRecordParser
         }
 
         List<MftName> visible = new(names.Count);
-        HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
+        // Exact: a case-sensitive directory can link one file as both "a" and "A".
+        HashSet<string> seen = new(StringComparer.Ordinal);
 
         foreach (MftName name in names)
         {
