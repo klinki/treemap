@@ -161,7 +161,10 @@ internal sealed class ScanShell : Form
     {
         Text = "Treemap";
         ClientSize = new Size(1100, 680);
-        MinimumSize = MinimumSizeFor(DeviceDpi, Screen.PrimaryScreen?.WorkingArea.Size);
+
+        // Only the primary display's scale is known yet, and the window may open on another
+        // one. Its own minimum follows in OnHandleCreated.
+        MinimumSize = LogicalMinimumSize;
         StartPosition = FormStartPosition.CenterScreen;
         BackColor = SystemColors.Control;
 
@@ -420,7 +423,15 @@ internal sealed class ScanShell : Form
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
+
+        Size before = Size;
         ApplyMinimumSize();
+
+        // The window was centred at its default size, before the minimum enlarged it.
+        if (Size != before)
+        {
+            CenterToScreen();
+        }
     }
 
     protected override void WndProc(ref Message m)

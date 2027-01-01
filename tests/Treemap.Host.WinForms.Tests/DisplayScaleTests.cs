@@ -100,6 +100,16 @@ public class DisplayScaleTests
         Assert.Equal(ScanShell.MinimumSizeFor(shell.DeviceDpi, area), shell.MinimumSize);
     });
 
+    /// <summary>The primary display's scale must not enlarge a window opening on another one.</summary>
+    [Fact]
+    public void TheShellKeepsItsDefaultSizeUntilItsDisplayIsKnown() => StaRunner.Run(() =>
+    {
+        using ScanShell shell = new();
+
+        Assert.False(shell.IsHandleCreated);
+        Assert.Equal(new Size(1100, 680), shell.ClientSize);
+    });
+
     private static TreemapForm CreateForm()
     {
         SnapshotPublisher publisher = new(Trees.Folder(1, "empty"));
