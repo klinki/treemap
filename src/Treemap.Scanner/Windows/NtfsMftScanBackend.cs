@@ -170,7 +170,7 @@ internal sealed class NtfsMftScanBackend : IScanBackend
 
         if (exclusions.StaleDirectories > 0)
         {
-            collector.AddDiagnostic(root, $"{exclusions.StaleDirectories} director(ies) referred to a reused parent record and were left out with their contents.");
+            collector.AddDiagnostic(root, $"{exclusions.StaleDirectories} director(ies) referred to a reused parent record and were left out with their contents.", ScanDiagnosticSeverity.Warning);
         }
 
         if (exclusions.BeyondDepth > 0)
@@ -350,7 +350,13 @@ internal sealed class NtfsMftScanBackend : IScanBackend
                 {
                     // An unresolvable parent means the entry cannot be placed, and a reused
                     // record number means the link is stale. Neither is repaired by guessing.
-                    _unresolvedParents++;
+                    if (name.ParentOrdinal is MftRecordParser.VolumeRootRecord or >= MftRecordParser.ReservedRecordCount)
+                    {
+                        _unresolvedParents++;
+                    }
+
+                    // What is left hangs from a reserved record: NTFS's own bookkeeping
+                    // under $Extend, which every volume has and no folder lists.
                     continue;
                 }
 
@@ -484,14 +490,16 @@ internal sealed class NtfsMftScanBackend : IScanBackend
                 collector.AddDiagnostic(rootPath, $"{_metadataFailures} entr(ies) could not be read at all.");
             }
 
+            // These two are counted over the whole volume, and no folder lists such a record.
+            // They are worth saying, but they do not make the scanned folder incomplete.
             if (_unnamedRecords > 0)
             {
-                collector.AddDiagnostic(rootPath, $"{_unnamedRecords} MFT record(s) named no entry and were skipped.");
+                collector.AddDiagnostic(rootPath, $"{_unnamedRecords} MFT record(s) on this volume named no entry and were skipped.", ScanDiagnosticSeverity.Warning);
             }
 
             if (_unresolvedParents > 0)
             {
-                collector.AddDiagnostic(rootPath, $"{_unresolvedParents} entr(ies) pointed at a reused or missing parent record and were skipped.");
+                collector.AddDiagnostic(rootPath, $"{_unresolvedParents} entr(ies) on this volume pointed at a reused or missing parent record and were skipped.", ScanDiagnosticSeverity.Warning);
             }
 
             if (_unconfirmedLinks > 0)

@@ -615,8 +615,50 @@ public class NtfsMftScanBackendTests
     }
 
     /// <summary>
+    /// Every NTFS volume keeps bookkeeping files under $Extend, in reserved record 11. They
+    /// are in no folder a user can list, so they are not worth a word.
+    /// </summary>
+    [Fact]
+    public void NtfsBookkeepingFilesAreNotReportedAsMissing()
+    {
+        FixtureRecordSource source = Volume();
+        source.Add(24, File(24, 11, "$Quota", 0, 0, parentSequence: 11));
+        source.Add(25, File(25, 11, "$ObjId", 0, 0, parentSequence: 11));
+
+        ScanCollector collector = Collector();
+
+        Assert.True(Backend(source).TryRun(Request(VolumeRootPath), collector, out string? failure), failure);
+
+        Assert.True(collector.IsComplete, collector.IncompleteReason);
+        Assert.Empty(collector.Diagnostics);
+    }
+
+    /// <summary>
+    /// The table covers the whole volume, so a damaged or half-deleted record anywhere on it
+    /// is seen by every scan. It says nothing about the folder that was asked for.
+    /// </summary>
+    [Fact]
+    public void RecordsThatBelongToNoFolderAreNotedWithoutMarkingTheScanIncomplete()
+    {
+        FixtureRecordSource source = Volume();
+        source.Add(44, new MftRecordBuilder().AddStandardInformation(FileAttributes.Normal).Build());
+        source.Add(45, File(45, 900, "parent-is-gone.txt", 4_096, 4_096));
+        source.Add(46, File(46, Root, "stale-outside.txt", 4_096, 4_096, parentSequence: 99));
+
+        ScanCollector collector = Collector();
+
+        Assert.True(Backend(source).TryRun(Request(ScanRootPath), collector, out string? failure), failure);
+
+        Assert.True(collector.IsComplete, collector.IncompleteReason);
+        Assert.Contains(collector.Diagnostics, d => d.Message.StartsWith("1 MFT record(s)", StringComparison.Ordinal));
+        Assert.Contains(collector.Diagnostics, d => d.Message.StartsWith("2 entr(ies)", StringComparison.Ordinal));
+        Assert.Equal(["a.txt", "b.bin", "inner", Nested("inner", "inner.txt")], Paths(collector));
+    }
+
+    /// <summary>
     /// The directory a link names has been reused by something else. Attaching anyway would
-    /// move a file under an unrelated tree; the entry is left out and said so.
+    /// move a file under an unrelated tree; the entry is left out and said so. No folder lists
+    /// it any more, so the scanned folder is still complete.
     /// </summary>
     [Fact]
     public void AStaleParentSequenceIsNotAttachedToTheReusedRecord()
@@ -630,7 +672,7 @@ public class NtfsMftScanBackendTests
 
         Assert.DoesNotContain(collector.Entries, e => e.RelativePath.Contains("orphan", StringComparison.Ordinal));
         Assert.Contains(collector.Diagnostics, d => d.Message.Contains("reused", StringComparison.Ordinal));
-        Assert.False(collector.IsComplete);
+        Assert.True(collector.IsComplete, collector.IncompleteReason);
     }
 
     /// <summary>
