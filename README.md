@@ -195,8 +195,9 @@ automatic restart; an elevated child started this way does not inherit the bound
 runner's limits.
 
 The default limits are four directory workers, directory depth 256, and 200 retained
-diagnostics. Four workers suit solid-state storage; set `MaxParallelism` to 1 or 2
-for a mechanical disk. There is no default entry-count or memory limit. Callers can set
+diagnostics. Four workers suit solid-state storage; for a mechanical disk, choose
+1 or 2 scan threads in the app, which remembers the choice, or set `MaxParallelism`.
+The NTFS MFT backend does not use this setting. There is no default entry-count or memory limit. Callers can set
 `MaxEntries` or `MemoryBudgetBytes` explicitly. A requested memory budget estimates
 file nodes, basenames, folders, diagnostics, backend workspace, and snapshot
 construction. Discovery stops before accepting an entry that exceeds it and

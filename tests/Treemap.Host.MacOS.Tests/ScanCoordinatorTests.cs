@@ -61,6 +61,30 @@ public sealed class ScanCoordinatorTests
         Assert.Contains("Choose a folder", coordinator.CurrentState.StatusText, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(0, 4)] // never saved
+    [InlineData(1, 1)]
+    [InlineData(2, 2)]
+    [InlineData(99, 4)]
+    public async Task ScanThreads_ReachTheNextScan(int chosen, int expected)
+    {
+        int used = 0;
+        using var coordinator = new ScanCoordinator(
+            (root, publisher, options, progress, ct) =>
+            {
+                used = options.MaxParallelism;
+                return Task.FromResult(SuccessResult(root));
+            });
+        Assert.Equal(4, coordinator.ScanThreads);
+
+        coordinator.ScanThreads = chosen;
+        coordinator.StartScan("/data");
+        await coordinator.ActiveScanTask!;
+
+        Assert.Equal(expected, used);
+        Assert.Equal(expected, coordinator.ScanThreads);
+    }
+
     [Fact]
     public async Task StartScan_PreservesLeadingTrailingSpaces()
     {

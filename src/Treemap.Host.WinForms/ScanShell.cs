@@ -44,6 +44,8 @@ internal sealed class ScanShell : Form
     private readonly Button _browseButton = new() { Text = "Browse...", AutoSize = true };
     private readonly ComboBox _volumeBox = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 260 };
     private readonly Button _refreshButton = new() { Text = "Volumes", AutoSize = true };
+    private readonly ComboBox _threadsBox = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 120 };
+    private readonly ToolTip _toolTip = new();
     private readonly Button _scanButton = new() { Text = "Scan", AutoSize = true };
     private readonly Button _cancelButton = new() { Text = "Cancel", AutoSize = true, Enabled = false };
     private readonly Label _backendLabel = new() { AutoSize = true };
@@ -108,7 +110,8 @@ internal sealed class ScanShell : Form
     private readonly FileSystemScanner _scanner = new();
 
     private readonly ScanRunner _runner;
-    private readonly ScanOptions _options;
+    private ScanOptions _options;
+    private readonly Action<int>? _saveScanThreads;
 
     private readonly bool _useProductionScanner;
     private readonly bool _hasCustomProbe;
@@ -147,7 +150,9 @@ internal sealed class ScanShell : Form
         ScanAccessProbe? accessProbe = null,
         ElevationCheck? elevationCheck = null,
         ElevationStarter? elevationLauncher = null,
-        TrustedExeResolver? trustedExeResolver = null)
+        TrustedExeResolver? trustedExeResolver = null,
+        int? scanThreads = null,
+        Action<int>? saveScanThreads = null)
     {
         Text = "Treemap";
         ClientSize = new Size(1100, 680);
@@ -175,6 +180,12 @@ internal sealed class ScanShell : Form
             PublishIntermediateSnapshots = true,
         };
 
+        if (scanThreads is >= 1 and <= ScanOptions.MaxParallelismHardLimit)
+        {
+            _options = _options with { MaxParallelism = scanThreads.Value };
+        }
+
+        _saveScanThreads = saveScanThreads;
         _startupPath = startupPath;
         _pathBox.Text = startupPath ?? string.Empty;
 
@@ -187,6 +198,7 @@ internal sealed class ScanShell : Form
         _browseButton.Click += OnBrowseClick;
         _refreshButton.Click += (_, _) => _ = LoadVolumesAsync();
         _volumeBox.SelectedIndexChanged += OnVolumeSelected;
+        _threadsBox.SelectedIndexChanged += OnScanThreadsSelected;
         _pathBox.KeyDown += OnPathKeyDown;
 
         _backButton.Click += (_, _) => Navigate(() => _view.Controller.GoBack());
@@ -214,6 +226,8 @@ internal sealed class ScanShell : Form
     internal bool IsScanning => _scanCts is not null;
 
     internal bool CanScan => _scanButton.Enabled;
+
+    internal ComboBox ScanThreadsBox => _threadsBox;
 
     internal bool CanCancel => _cancelButton.Enabled;
 
@@ -267,6 +281,17 @@ internal sealed class ScanShell : Form
         _pathBox.Margin = new Padding(0, 3, 8, 0);
         _pathBox.PlaceholderText = "Folder or volume to scan";
 
+        for (int threads = 1; threads <= ScanOptions.MaxParallelismHardLimit; threads++)
+        {
+            _threadsBox.Items.Add(threads == 1 ? "1 scan thread" : $"{threads} scan threads");
+        }
+
+        _threadsBox.SelectedIndex = _options.MaxParallelism - 1;
+        _toolTip.SetToolTip(
+            _threadsBox,
+            "Folders read at once. Use 1 or 2 for a mechanical hard disk, 4 for an SSD.\n"
+            + "The fast NTFS scan does not use this.");
+
         // Wrapping is what keeps Scan and Cancel reachable when the window is narrow:
         // otherwise they are the controls clipped away first.
         FlowLayoutPanel toolbar = new()
@@ -282,6 +307,7 @@ internal sealed class ScanShell : Form
         toolbar.Controls.Add(_browseButton);
         toolbar.Controls.Add(_volumeBox);
         toolbar.Controls.Add(_refreshButton);
+        toolbar.Controls.Add(_threadsBox);
         toolbar.Controls.Add(_scanButton);
         toolbar.Controls.Add(_cancelButton);
 
@@ -712,6 +738,13 @@ internal sealed class ScanShell : Form
         CancellationToken cancellationToken)
         => NtfsAccessProbe.Check(rootPath, options, cancellationToken);
 
+    private void OnScanThreadsSelected(object? sender, EventArgs e)
+    {
+        int threads = _threadsBox.SelectedIndex + 1;
+        _options = _options with { MaxParallelism = threads };
+        _saveScanThreads?.Invoke(threads);
+    }
+
     internal void StartScan(string? rootPath)
     {
         if (_disposed || IsScanning)
@@ -738,6 +771,7 @@ internal sealed class ScanShell : Form
     private async Task RunScanAsync(string rootPath, int generation)
     {
         CancellationTokenSource cts = new();
+        ScanOptions options = _options;
         _scanCts = cts;
 
         SetBusy(true);
@@ -788,7 +822,7 @@ internal sealed class ScanShell : Form
             // No scheduling token: a scan cancelled before it starts still runs and
             // throws from its own cancellation checks.
             ScanResult result = await Task.Run(
-                () => _runner(rootPath, _publisher, _options, progress, cts.Token),
+                () => _runner(rootPath, _publisher, options, progress, cts.Token),
                 CancellationToken.None);
 
             if (IsCurrent(generation))
@@ -1159,6 +1193,7 @@ internal sealed class ScanShell : Form
         _browseButton.Enabled = !busy;
         _volumeBox.Enabled = !busy;
         _refreshButton.Enabled = !busy;
+        _threadsBox.Enabled = !busy;
         _scanButton.Enabled = !busy;
         _cancelButton.Enabled = busy;
     }
@@ -1179,6 +1214,7 @@ internal sealed class ScanShell : Form
             _disposed = true;
             _view.Controller.Changed -= OnViewChanged;
             RequestCancel(_scanCts);
+            _toolTip.Dispose();
         }
 
         base.Dispose(disposing);

@@ -60,7 +60,7 @@ public sealed class ScanCoordinator : IDisposable
     private readonly TreemapController _controller;
     private readonly FileSystemScanner _scanner = new();
     private readonly MacScanRunner _runner;
-    private readonly ScanOptions _options;
+    private ScanOptions _options;
     private readonly Action<Action> _marshal;
 
     private CancellationTokenSource? _scanCts;
@@ -133,6 +133,22 @@ public sealed class ScanCoordinator : IDisposable
     public SnapshotPublisher Publisher => _publisher;
 
     public TreemapController Controller => _controller;
+
+    /// <summary>
+    /// Folders read at once, from 1 to <see cref="ScanOptions.MaxParallelismHardLimit"/>.
+    /// Applies from the next scan. Anything else, such as a missing or damaged saved
+    /// setting, means the default.
+    /// </summary>
+    public int ScanThreads
+    {
+        get => _options.MaxParallelism;
+        set => _options = _options with
+        {
+            MaxParallelism = value is >= 1 and <= ScanOptions.MaxParallelismHardLimit
+                ? value
+                : ScanOptions.Default.MaxParallelism,
+        };
+    }
 
     public ScanUiState CurrentState
     {
@@ -266,6 +282,7 @@ public sealed class ScanCoordinator : IDisposable
         string rootPath, int generation, CancellationTokenSource cts,
         TaskCompletionSource<object?> completion)
     {
+        ScanOptions options = _options;
         try
         {
             // Lock detail-raising input before the single scan-boundary reset to default
@@ -305,7 +322,7 @@ public sealed class ScanCoordinator : IDisposable
             // No scheduling token: a scan cancelled before it starts still runs and
             // throws from its own cancellation checks.
             ScanResult result = await Task.Run(
-                () => _runner(rootPath, _publisher, _options, progress, cts.Token),
+                () => _runner(rootPath, _publisher, options, progress, cts.Token),
                 CancellationToken.None).ConfigureAwait(false);
 
             Post(() =>

@@ -17,12 +17,19 @@ namespace Treemap.Host.MacOS;
 /// </summary>
 public sealed class MainWindowController : NSWindowController, INSMenuItemValidation
 {
+    /// <summary>User defaults key for the number of scan threads.</summary>
+    private const string ScanThreadsKey = "ScanThreads";
+
     private readonly ScanCoordinator _coordinator;
     private readonly TreemapView _view;
     private readonly NSTextField _pathField = MakeInput("Folder or volume to scan");
     private readonly NSButton _browseButton = MakeButton("Browse...");
     private readonly NSPopUpButton _volumePopup = new();
     private readonly NSButton _refreshButton = MakeButton("Volumes");
+    private readonly NSPopUpButton _threadsPopup = new()
+    {
+        ToolTip = "Folders read at once. Use 1 or 2 for a mechanical hard disk, 4 for an SSD.",
+    };
     private readonly NSTextField _backendLabel = MakeLabel();
     private readonly NSTextField _progressLabel = MakeLabel();
     private readonly NSTextField _statusLabel = MakeLabel();
@@ -148,6 +155,9 @@ public sealed class MainWindowController : NSWindowController, INSMenuItemValida
         _coordinator = new ScanCoordinator(
             marshalToUi: action => DispatchQueue.MainQueue.DispatchAsync(action));
 
+        // Zero when never saved, which the coordinator turns into the default.
+        _coordinator.ScanThreads = (int)NSUserDefaults.StandardUserDefaults.IntForKey(ScanThreadsKey);
+
         // Prepared-display mode: the controller never projects inline after this; every
         // new snapshot and filter becomes visible only through the preparation
         // coordinator below. Enabled here while the tree is still the tiny placeholder.
@@ -170,6 +180,7 @@ public sealed class MainWindowController : NSWindowController, INSMenuItemValida
         _browseButton.Activated += (_, _) => OnBrowse();
         _refreshButton.Activated += (_, _) => LoadVolumesAsync();
         _volumePopup.Activated += (_, _) => OnVolumeSelected();
+        _threadsPopup.Activated += (_, _) => OnScanThreadsSelected();
         _pathField.Activated += (_, _) => _coordinator.StartScan(_pathField.StringValue);
 
         _accessButton.Activated += (_, _) => OpenFullDiskAccessSettings();
@@ -245,6 +256,7 @@ public sealed class MainWindowController : NSWindowController, INSMenuItemValida
         pathRow.AddArrangedSubview(_browseButton);
         pathRow.AddArrangedSubview(_volumePopup);
         pathRow.AddArrangedSubview(_refreshButton);
+        pathRow.AddArrangedSubview(_threadsPopup);
         root.AddArrangedSubview(pathRow);
         _pathRow = pathRow;
         // The stack's alignment constraints are DefaultLow and overridable: these
@@ -376,6 +388,19 @@ public sealed class MainWindowController : NSWindowController, INSMenuItemValida
             (float)NSLayoutPriority.FittingSizeCompression, NSLayoutConstraintOrientation.Horizontal);
 
         _volumePopup.AddItem("Ready volumes...");
+
+        for (int threads = 1; threads <= ScanOptions.MaxParallelismHardLimit; threads++)
+        {
+            _threadsPopup.AddItem(threads == 1 ? "1 scan thread" : $"{threads} scan threads");
+        }
+
+        _threadsPopup.SelectItem(_coordinator.ScanThreads - 1);
+    }
+
+    private void OnScanThreadsSelected()
+    {
+        _coordinator.ScanThreads = (int)_threadsPopup.IndexOfSelectedItem + 1;
+        NSUserDefaults.StandardUserDefaults.SetInt(_coordinator.ScanThreads, ScanThreadsKey);
     }
 
     private static NSStackView HorizontalRow() => new()
@@ -562,6 +587,7 @@ public sealed class MainWindowController : NSWindowController, INSMenuItemValida
         _browseButton.Enabled = !state.IsScanning;
         _volumePopup.Enabled = !state.IsScanning;
         _refreshButton.Enabled = !state.IsScanning;
+        _threadsPopup.Enabled = !state.IsScanning;
         _scanButton.Enabled = !state.IsScanning;
         _cancelButton.Enabled = state.IsScanning;
 

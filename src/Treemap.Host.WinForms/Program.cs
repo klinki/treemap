@@ -22,7 +22,9 @@ internal static class Program
 
         // The shell owns the publisher, so a scan publishes into the view built to show
         // it, and the argument is not acted on until the window is shown.
-        using ScanShell shell = new(startupPath: root, isElevatedRetry: isRetry, disableElevation: noElevation);
+        using ScanShell shell = new(
+            startupPath: root, isElevatedRetry: isRetry, disableElevation: noElevation,
+            scanThreads: ScanThreadsSetting.Load(), saveScanThreads: ScanThreadsSetting.Save);
 
         Application.Run(shell);
     }
